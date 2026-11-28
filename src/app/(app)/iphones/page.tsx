@@ -162,7 +162,7 @@ export default async function IphonesPage({ searchParams }: { searchParams: SP }
                             href={href({ item: item.item.id, x: next.join(",") })}
                             scroll={false}
                             className={`flex items-center justify-between rounded-lg border px-3 py-2 text-sm ${
-                              e.chosen ? "border-green-500 bg-green-50 font-medium text-green-800" : "border-slate-200 hover:border-blue-400"
+                              e.chosen ? "border-green-500 bg-green-50 font-medium text-green-700" : "border-slate-200 hover:border-blue-400"
                             }`}
                           >
                             <span>
@@ -182,7 +182,7 @@ export default async function IphonesPage({ searchParams }: { searchParams: SP }
                   })}
                 </ul>
                 {ex.chosen.length > 0 && (
-                  <p className="mt-3 rounded-md bg-green-50 px-3 py-2 text-sm text-green-800">
+                  <p className="mt-3 rounded-md bg-green-50 px-3 py-2 text-sm text-green-700">
                     Клиенту: {item.item.model} {item.item.memory} за {rub(item.calc.price)} и в подарок{" "}
                     {ex.items
                       .filter((e) => e.chosen)
