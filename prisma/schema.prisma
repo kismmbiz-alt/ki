@@ -1191,6 +1191,7 @@ model IphonePrice {
   memory     String // 256 ГБ
   color      String
   region     String   @default("") // US, IN, EU… и eSIM/SIM
+  note       String   @default("") // актив, ASIS, CPO, обменка… — не новый телефон
   cost       Int // цена поставщика, коп.
   sortKey    Int      @default(0)
   createdAt  DateTime @default(now())

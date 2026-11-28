@@ -118,7 +118,7 @@ export function pickPricePosts(posts: TgPost[]) {
     if (r.items.length < MIN_ITEMS) continue;
     ids.push(p.id);
     for (const it of r.items) {
-      const k = `${it.model}|${it.memory}|${it.color.toLowerCase()}|${it.region}`;
+      const k = `${it.model}|${it.memory}|${it.color.toLowerCase()}|${it.region}|${it.note}`;
       if (seen.has(k)) continue;
       seen.add(k);
       items.push(it);
@@ -162,6 +162,7 @@ export type ManagerRow = {
   memory: string;
   color: string;
   region: string;
+  note: string; // актив, ASIS, CPO… — не новый
   supplier: string; // псевдоним
   price: number;
   extrasFit: number;
@@ -195,7 +196,7 @@ export async function priceList(t: Tenant, opts: { supplierId: string | "best"; 
   const sup = new Map(suppliers.map((s) => [s.id, s]));
   let rows: AdminRow[] = prices
     .filter((p) => {
-      const hay = norm(`${p.model} ${p.memory} ${p.color} ${p.region}`).split(/\s+/);
+      const hay = norm(`${p.model} ${p.memory} ${p.color} ${p.region} ${p.note}`).split(/\s+/);
       // «17» не должно находить «1 ТБ»: модель/память сравниваем целым словом, цвет — по началу слова
       return words.every((w) => hay.some((h) => (/^\d/.test(w) ? h === w : h.startsWith(w))));
     })
@@ -208,6 +209,7 @@ export async function priceList(t: Tenant, opts: { supplierId: string | "best"; 
         memory: p.memory,
         color: p.color,
         region: p.region,
+        note: p.note,
         supplier: s.alias,
         price: c.price,
         extrasFit: extrasFitCount(cfg, c.budget),
@@ -220,11 +222,11 @@ export async function priceList(t: Tenant, opts: { supplierId: string | "best"; 
   if (opts.supplierId === "best") {
     const best = new Map<string, AdminRow>();
     for (const r of rows) {
-      const k = `${r.model}|${r.memory}|${r.color.toLowerCase()}`;
+      const k = `${r.model}|${r.memory}|${r.color.toLowerCase()}|${r.note}`;
       const cur = best.get(k);
       if (!cur || r.price < cur.price) best.set(k, r);
     }
-    rows = rows.filter((r) => best.get(`${r.model}|${r.memory}|${r.color.toLowerCase()}`) === r);
+    rows = rows.filter((r) => best.get(`${r.model}|${r.memory}|${r.color.toLowerCase()}|${r.note}`) === r);
   }
   const strip = (r: AdminRow): ManagerRow => ({
     id: r.id,
@@ -232,6 +234,7 @@ export async function priceList(t: Tenant, opts: { supplierId: string | "best"; 
     memory: r.memory,
     color: r.color,
     region: r.region,
+    note: r.note,
     supplier: r.supplier,
     price: r.price,
     extrasFit: r.extrasFit,

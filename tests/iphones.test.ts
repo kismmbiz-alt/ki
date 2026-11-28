@@ -3,6 +3,7 @@ import { execSync } from "child_process";
 import { tenant } from "@/lib/db";
 import { createCompany } from "@/lib/domain/company";
 import { parseIphonePrice } from "@/lib/iphones/parse";
+import { esimOnly, noteInfo, regionLabel } from "@/lib/iphones/guide";
 import { calcPrice, extrasState, readConfig } from "@/lib/iphones/config";
 import { importManual, pickPricePosts, priceItem, priceList } from "@/lib/iphones/domain";
 
@@ -54,7 +55,7 @@ describe("разбор прайса iPhone", () => {
       ["iPhone 16", "128 ГБ", "Black", "IN", 61500],
       ["iPhone 16", "128 ГБ", "White", "IN", 61000],
       ["iPhone 16e", "128 ГБ", "Black", "IN", 47000],
-      ["iPhone Air", "256 ГБ", "Sky Blue", "HK SIM+eSIM", 84000],
+      ["iPhone Air", "256 ГБ", "Sky Blue", "HK 2 SIM", 84000],
       ["iPhone 17 Pro", "256 ГБ", "Cosmic Orange", "", 99500],
       ["iPhone 17 Pro", "256 ГБ", "Silver", "", 99000],
       ["iPhone 17 Pro Max", "256 ГБ", "Cosmic Orange", "US", 113000],
@@ -73,6 +74,42 @@ describe("разбор прайса iPhone", () => {
       { id: 20, text: PRICE },
     ]);
     expect(picked.ids).toEqual([20]);
+  });
+
+  it("формат «цена посередине, флаги и пометки после»", () => {
+    const r = parseIphonePrice(`iPhone 18 Pro Max  256/512/1TB/2TB
+18 Pro Max 256 Black-125.000🇰🇷🇭🇰(1 sim+e sim)
+18 Pro Max 256 White-116.000🇺🇸(е s5m) актив 🔥
+17 Pro 512 Silver — 106000 🇭🇰(1sim+e sim) ASIS
+17 Pro Max 512 Orange-107.000🇭🇰(1sim+e sim) замена дисплея в СЦ
+Air 1TB Space Black  - 83000 🇯🇵(e sim)ASIS
+iPhone Duo 256 Star White-189.500🇯🇵🇺🇸🇭🇰
+13 128 Midnight CPO — 43500 🇯🇵
+14 512 Purple -59.000*🇮🇳
+16 Prо Maх 256 Desert-96.500🇨🇳
+18 Pro Max 1Tb Silver-🚗🇯🇵🇺🇸e sim)
+iPhone 18 Pro Silicone Case with MagSafe - Magenta - 6.900`);
+    const rows = r.items.map((i) => [i.model, i.memory, i.color, i.note, i.cost / 100]);
+    expect(rows).toContainEqual(["iPhone 18 Pro Max", "256 ГБ", "Black", "", 125000]);
+    expect(rows).toContainEqual(["iPhone 18 Pro Max", "256 ГБ", "White", "актив", 116000]);
+    expect(rows).toContainEqual(["iPhone 17 Pro", "512 ГБ", "Silver", "ASIS", 106000]);
+    expect(rows.find((x) => x[2] === "Orange")?.[3]).toMatch(/замена/);
+    expect(rows).toContainEqual(["iPhone Air", "1 ТБ", "Space Black", "ASIS", 83000]);
+    expect(rows.find((x) => x[0] === "iPhone Duo")?.[4]).toBe(189500);
+    expect(rows).toContainEqual(["iPhone 13", "128 ГБ", "Midnight", "CPO", 43500]);
+    expect(rows).toContainEqual(["iPhone 14", "512 ГБ", "Purple", "", 59000]);
+    expect(rows).toContainEqual(["iPhone 16 Pro Max", "256 ГБ", "Desert", "", 96500]); // русские «о» и «х»
+    expect(r.items).toHaveLength(9); // чехол и «в пути» без цены не попадают
+    expect(r.items.find((i) => i.color === "Black" && i.model === "iPhone 18 Pro Max")!.region).toMatch(/KR\/HK.*SIM\+eSIM/);
+  });
+
+  it("справка: страна и SIM по-русски", () => {
+    expect(regionLabel("JP/US eSIM")).toBe("Япония / США · только eSIM");
+    expect(regionLabel("IN SIM+eSIM")).toBe("Индия · SIM + eSIM");
+    expect(regionLabel("HK 2 SIM")).toBe("Гонконг · 2 SIM");
+    expect(regionLabel("eSIM")).toBe("только eSIM");
+    expect(esimOnly("US eSIM")).toBe(true);
+    expect(noteInfo("ASIS, замена в СЦ").map((n) => n.note)).toEqual(["ASIS", "замена в СЦ"]);
   });
 
   it("опечатка в 1,7 раза от медианы не попадает в прайс", () => {
@@ -161,7 +198,7 @@ describe("изоляция и тайна поставщика", () => {
     expect(m.rows.length).toBe(10);
     const json = JSON.stringify(m.rows) + JSON.stringify(m.suppliers);
     expect(json).not.toMatch(/Секретн|secret_supplier|t\.me/);
-    expect(Object.keys(m.rows[0]).sort()).toEqual(["color", "extrasFit", "id", "memory", "model", "price", "region", "supplier"]);
+    expect(Object.keys(m.rows[0]).sort()).toEqual(["color", "extrasFit", "id", "memory", "model", "note", "price", "region", "supplier"]);
     // руководитель видит закупку и прибыль
     const adm = await priceList(ta, { supplierId: s.id, admin: true, q: "17 pro max 1tb" });
     expect(adm.rows).toHaveLength(1);

@@ -6,6 +6,8 @@ import { rub } from "@/lib/money";
 import { priceItem, priceList, STALE_HOURS, type AdminRow, type ManagerRow } from "@/lib/iphones/domain";
 import { extrasState } from "@/lib/iphones/config";
 import { IphoneTabs } from "./tabs";
+import { IphoneGuide } from "./guide";
+import { countryTips, esimOnly, noteInfo, regionLabel } from "@/lib/iphones/guide";
 
 type SP = Promise<{ s?: string; q?: string; item?: string; x?: string }>;
 
@@ -47,7 +49,7 @@ export default async function IphonesPage({ searchParams }: { searchParams: SP }
 
   return (
     <>
-      <PageHeader title="Новые iPhone" />
+      <PageHeader title="Рынок · Новые iPhone" />
       <IphoneTabs user={ctx.user} />
       {!first && (
         <div className="card p-8 text-center text-sm text-slate-500">
@@ -95,7 +97,9 @@ export default async function IphonesPage({ searchParams }: { searchParams: SP }
               {list.updatedAt ? <>Прайс обновлён {dt(list.updatedAt)}.</> : "Прайс ещё не загружен."}
               {stale && " Цены могли измениться — перед продажей уточните у руководителя."}
               {best && " «Лучшая цена» — самая выгодная цена по каждой позиции среди всех поставщиков."}
+              {" Жёлтая пометка (актив, ASIS, CPO, обменка) — телефон не новый в плёнке, что это значит — в справке ниже."}
             </p>
+            <IphoneGuide />
             {groups.length === 0 && <div className="card p-6 text-center text-sm text-slate-400">Ничего не нашлось</div>}
             {groups.map((g) => (
               <div key={g.model} className="card scroll-thin overflow-x-auto">
@@ -117,8 +121,11 @@ export default async function IphonesPage({ searchParams }: { searchParams: SP }
                     {g.rows.map((r) => (
                       <tr key={r.id} className={sp.item === r.id ? "bg-blue-50/60" : ""}>
                         <td className="px-3 py-2 whitespace-nowrap">{r.memory}</td>
-                        <td className="px-3 py-2">{r.color}</td>
-                        <td className="px-3 py-2 text-xs whitespace-nowrap text-slate-500">{r.region}</td>
+                        <td className="px-3 py-2">
+                          {r.color}
+                          {r.note && <span title={noteInfo(r.note).map((n) => n.title).join(", ")} className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">{r.note}</span>}
+                        </td>
+                        <td className="px-3 py-2 text-xs whitespace-nowrap text-slate-500">{regionLabel(r.region)}</td>
                         {best && <td className="px-3 py-2 text-xs whitespace-nowrap text-slate-500">{r.supplier}</td>}
                         {admin && <td className="px-3 py-2 text-right whitespace-nowrap text-slate-500">{rub((r as AdminRow).cost)}</td>}
                         {admin && <td className="px-3 py-2 text-right whitespace-nowrap text-green-700">{rub((r as AdminRow).profit)}</td>}
@@ -145,9 +152,23 @@ export default async function IphonesPage({ searchParams }: { searchParams: SP }
               <Card title={`${item.item.model} ${item.item.memory}`}>
                 <div className="text-sm text-slate-600">
                   {item.item.color}
-                  {item.item.region && <span className="text-slate-400"> · {item.item.region}</span>}
+                  {item.item.note && <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">{item.item.note}</span>}
+                  {item.item.region && <span className="text-slate-400"> · {regionLabel(item.item.region)}</span>}
                   <span className="text-slate-400"> · {item.item.supplier.alias}</span>
                 </div>
+                {(noteInfo(item.item.note).length > 0 || countryTips(item.item.region).length > 0 || esimOnly(item.item.region)) && (
+                  <div className="mt-3 space-y-1.5 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                    {noteInfo(item.item.note).map((n) => (
+                      <p key={n.note}>
+                        <b>{n.title}.</b> Клиенту: «{n.say}»
+                      </p>
+                    ))}
+                    {esimOnly(item.item.region) && <p>Только eSIM: предупредите клиента, что физическую симку не вставить.</p>}
+                    {countryTips(item.item.region).map((t) => (
+                      <p key={t}>{t}</p>
+                    ))}
+                  </div>
+                )}
                 <div className="mt-3 text-xs text-slate-500">Цена для клиента</div>
                 <div className="text-3xl font-bold text-slate-900">{rub(item.calc.price)}</div>
                 <div className="mt-4 mb-2 text-xs font-semibold tracking-wider text-slate-700 uppercase">Можно дать в комплект</div>
@@ -183,7 +204,7 @@ export default async function IphonesPage({ searchParams }: { searchParams: SP }
                 </ul>
                 {ex.chosen.length > 0 && (
                   <p className="mt-3 rounded-md bg-green-50 px-3 py-2 text-sm text-green-700">
-                    Клиенту: {item.item.model} {item.item.memory} за {rub(item.calc.price)} и в подарок{" "}
+                    Клиенту: {item.item.model} {item.item.memory}{item.item.note ? ` (${item.item.note})` : ""} за {rub(item.calc.price)} и в подарок{" "}
                     {ex.items
                       .filter((e) => e.chosen)
                       .map((e) => e.name.toLowerCase())
