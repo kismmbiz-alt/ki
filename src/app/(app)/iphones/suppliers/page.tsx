@@ -3,13 +3,14 @@ import { requirePermission } from "@/lib/auth";
 import { Card, dt, Field, Input, PageHeader, Select, Textarea } from "@/components/ui";
 import { Form, Submit } from "@/components/form";
 import { kopToInput } from "@/lib/money";
-import { REFRESH_EVERY_MIN } from "@/lib/iphones/domain";
+import { loadConfig, scheduleText } from "@/lib/iphones/domain";
 import { IphoneTabs } from "../tabs";
 import { createSupplierAction, deleteSupplierAction, manualPriceAction, refreshSupplierAction, updateSupplierAction } from "../actions";
 
 /** Поставщики iPhone. Настоящее название и ссылку видит только руководитель; менеджеры — только псевдоним. */
 export default async function IphoneSuppliersPage() {
   const ctx = await requirePermission("iphonesAdmin");
+  const cfg = await loadConfig(ctx.company.id);
   const hidden = !!ctx.support; // в режиме поддержки площадки источники компании не показываем
   const [suppliers, acc] = await Promise.all([
     ctx.db.iphoneSupplier.findMany({ orderBy: [{ sort: "asc" }, { createdAt: "asc" }] }),
@@ -60,7 +61,7 @@ export default async function IphoneSuppliersPage() {
               <div className="mb-3 text-xs text-slate-500">
                 Позиций в прайсе: <b>{s.lastFound}</b>
                 {s.lastUpdatedAt && <> · загружен {dt(s.lastUpdatedAt)}</>}
-                {s.url && s.lastCheckedAt && <> · проверен {dt(s.lastCheckedAt)}, дальше сам каждые {REFRESH_EVERY_MIN} мин</>}
+                {s.url && s.lastCheckedAt && <> · проверен {dt(s.lastCheckedAt)}, дальше сам {scheduleText(cfg)}</>}
                 {s.postIds.length > 0 && <> · постов с прайсом: {s.postIds.length}</>}
               </div>
               {s.lastError && <p className="mb-3 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">Ошибка: {s.lastError}</p>}

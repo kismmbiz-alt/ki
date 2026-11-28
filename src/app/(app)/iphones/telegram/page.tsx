@@ -2,12 +2,14 @@ import { requirePermission } from "@/lib/auth";
 import { Card, dt, Field, Input, PageHeader } from "@/components/ui";
 import { Form, Submit } from "@/components/form";
 import { hasSecret } from "@/lib/crypto";
+import { loadConfig, scheduleText } from "@/lib/iphones/domain";
 import { IphoneTabs } from "../tabs";
 import { tgCodeAction, tgLogoutAction, tgPasswordAction, tgStartAction } from "../actions";
 
 /** Подключение аккаунта Telegram, через который CRM читает посты поставщиков (в том числе скрытые в веб-версии). */
 export default async function IphoneTelegramPage() {
   const ctx = await requirePermission("iphonesAdmin");
+  const cfg = await loadConfig(ctx.company.id);
   const acc = await ctx.db.tgAccount.findFirst({ select: { status: true, phone: true, userName: true, lastError: true, updatedAt: true } });
   const status = acc?.status ?? "NONE";
   const masked = acc?.phone ? acc.phone.replace(/^(\+?\d{1,2})\d+(\d{2})$/, "$1•••••••$2") : "";
@@ -24,7 +26,7 @@ export default async function IphoneTelegramPage() {
             {status === "READY" && (
               <Card title="Аккаунт подключён">
                 <p className="text-sm text-slate-700">
-                  ✅ CRM читает каналы поставщиков как аккаунт <b>{acc!.userName || masked}</b> ({masked}). Прайсы обновляются сами каждые 5 минут.
+                  ✅ CRM читает каналы поставщиков как аккаунт <b>{acc!.userName || masked}</b> ({masked}). Прайсы обновляются сами: {scheduleText(cfg)}.
                 </p>
                 <p className="mt-2 text-xs text-slate-500">
                   Ключи и вход хранятся на сервере в зашифрованном виде. Если отключить аккаунт здесь или завершить сеанс «CRM» в настройках Telegram (Устройства), CRM

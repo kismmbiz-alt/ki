@@ -7,7 +7,7 @@ import { toKop } from "@/lib/money";
 import { prisma } from "@/lib/db";
 import { hasSecret, seal, unseal } from "@/lib/crypto";
 import { logAction } from "@/lib/domain/log";
-import { readConfig, type Expense, type Extra, type MarkupTier } from "@/lib/iphones/config";
+import { parseTimes, readConfig, type Expense, type Extra, type MarkupTier } from "@/lib/iphones/config";
 import { importManual, loadConfig, refreshSupplier } from "@/lib/iphones/domain";
 import { channelOf, tgLogout, tgPassword, tgSendCode, tgSignIn } from "@/lib/iphones/telegram";
 
@@ -72,7 +72,10 @@ export const saveConfigAction = safe(async (fd) => {
     extras,
     minProfit: kop(fd.get("minProfit")),
     roundTo: roundTo || 100,
+    refreshAt: parseTimes(str(fd, "refreshAt")),
+    timeZone: old.timeZone,
   });
+  if (str(fd, "refreshAt") && !cfg.refreshAt.length) throw new Error("Время обновления не понял. Напишите, например, 14:00");
   if (new Set(cfg.tiers.map((x) => x.from)).size !== cfg.tiers.length) throw new Error("Две строки наценки с одинаковой суммой «от»");
   await prisma.company.update({ where: { id: ctx.company.id }, data: { iphoneConfig: cfg } });
   const changed = JSON.stringify(old) !== JSON.stringify(cfg);
