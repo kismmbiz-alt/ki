@@ -2,7 +2,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { execSync } from "child_process";
 import { tenant } from "@/lib/db";
 import { createCompany } from "@/lib/domain/company";
-import { addManualListing, buybackRating, buyListing, ingestPosts, rejectListing, releaseListing, takeListing } from "@/lib/domain/buyback";
+import { acceptBuyback, addManualListing, bonusBalances, buybackRating, buybackResults, buyListing, ingestPosts, payBuybackBonus, refuseBuyback, rejectListing, releaseListing, takeListing } from "@/lib/domain/buyback";
+import { can, partnerMayOpen } from "@/lib/perms";
 import { createSale } from "@/lib/domain/sales";
 import { cashBalance } from "@/lib/domain/cash";
 import { extractPrice, makeTitle, matchesQuery } from "@/lib/collectors/text";
@@ -156,6 +157,53 @@ describe("лента и выкуп", () => {
     const rating = await buybackRating(ta, new Date(now.getFullYear(), now.getMonth(), 1), new Date(now.getFullYear(), now.getMonth() + 1, 1));
     expect(rating[0]).toMatchObject({ userId: ivan.id, bought: 1, spent: 1_400_000, sold: 1, profit: 600_000 });
     expect(rating.find((r) => r.userId === petr.id)).toMatchObject({ bought: 0 });
+  });
+
+  it("приглашённый перекуп: выкуп ждёт приёмки, склад с пометкой, бонус и выплата", async () => {
+    const { a, ta, ivan, source } = await setup();
+    await ta.db.company.update({ where: { id: a.company.id }, data: { bonusFixed: 100_000, bonusPercent: 10 } });
+    const pere = await ta.db.user.create({
+      data: { companyId: a.company.id, email: `pere-${uniq()}@test.ru`, name: "Перекуп Олег", passwordHash: await hashPassword("password123"), role: "PARTNER" },
+    });
+    expect(can(pere, "buyback")).toBe(true);
+    expect(can({ role: "PARTNER", perms: ["buyback", "cash", "stock"] }, "cash")).toBe(false);
+    expect(partnerMayOpen("/market/search/x")).toBe(true);
+    expect(partnerMayOpen("/orders")).toBe(false);
+    expect(partnerMayOpen("/market/summary")).toBe(false);
+
+    await ingestPosts(ta, source, [post(1, "iphone 13 128 — 35000р"), post(2, "iphone 12 — 25000р")]);
+    const [l1, l2] = await ta.db.listing.findMany({ orderBy: { title: "asc" } });
+    await takeListing(ta, l1.id, pere.id);
+    await takeListing(ta, l2.id, pere.id);
+    const actor = { userId: pere.id, isAdmin: false };
+    await buyListing(ta, { id: l1.id, actor, partner: true, buyPrice: 2_000_000, productName: "iPhone 12", method: "CASH" });
+    await buyListing(ta, { id: l2.id, actor, partner: true, buyPrice: 3_000_000, productName: "iPhone 13", method: "CASH" });
+    // до приёмки: ни склада, ни кассы, ни бонуса
+    expect(await ta.db.product.count()).toBe(0);
+    expect((await cashBalance(ta, a.location.id)).CASH ?? 0).toBe(0);
+    const now = new Date();
+    const range = [new Date(now.getFullYear(), now.getMonth(), 1), new Date(now.getFullYear(), now.getMonth() + 1, 1)] as const;
+    let r = await buybackResults(ta, ...range, pere.id);
+    expect(r.employees).toHaveLength(1);
+    expect(r.total).toMatchObject({ bought: 0, pending: 2, bonus: 0, owed: 0 });
+
+    const acc = await acceptBuyback(ta, { id: l1.id, actorId: ivan.id, locationId: a.location.id, buyPrice: 1_900_000, productName: "iPhone 12 б/у", salePrice: 2_500_000, method: "CASH" });
+    await expect(acceptBuyback(ta, { id: l1.id, actorId: ivan.id, locationId: a.location.id, buyPrice: 1, productName: "x", method: "CASH" })).rejects.toThrow("уже принят");
+    await refuseBuyback(ta, l2.id, ivan.id, "дефект");
+    const product = await ta.db.product.findUniqueOrThrow({ where: { id: acc.productId! } });
+    expect(product.description).toBe("Выкуп перекупа: Перекуп Олег");
+    expect((await ta.db.stock.findFirstOrThrow({ where: { productId: product.id } })).qty).toBe(1);
+    expect((await cashBalance(ta, a.location.id)).CASH).toBe(-1_900_000);
+
+    await createSale(ta, { locationId: a.location.id, userId: ivan.id, method: "CARD", items: [{ productId: product.id, qty: 1 }] });
+    r = await buybackResults(ta, ...range, pere.id);
+    // 1000 ₽ фикс + 10% от 6000 ₽ прибыли
+    expect(r.total).toMatchObject({ bought: 1, pending: 0, profit: 600_000, bonus: 160_000, owed: 160_000 });
+
+    await expect(payBuybackBonus(ta, { userId: pere.id, actorId: ivan.id, locationId: a.location.id, amount: 200_000, method: "CASH" })).rejects.toThrow("больше");
+    await payBuybackBonus(ta, { userId: pere.id, actorId: ivan.id, locationId: a.location.id, amount: 100_000, method: "CASH" });
+    expect((await bonusBalances(ta, [pere.id])).get(pere.id)).toMatchObject({ earned: 160_000, paid: 100_000, owed: 60_000 });
+    expect((await cashBalance(ta, a.location.id)).CASH).toBe(-2_000_000);
   });
 
   it("ручное добавление и защита от дублей", async () => {

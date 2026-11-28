@@ -18,6 +18,7 @@ enum Role {
   ADMIN
   MANAGER
   MASTER
+  PARTNER // приглашённый перекуп: видит только «Рынок» и свои выкупы
 }
 
 // Статус заявки мастерской на подключение к платформе.
@@ -164,6 +165,7 @@ model Company {
   stockDocItems  StockDocItem[]
   cashShifts     CashShift[]
   listings       Listing[]
+  buybackPayouts BuybackPayout[]
   positions      Position[]
   warehouses     Warehouse[]
   cashboxes      Cashbox[]
@@ -253,6 +255,7 @@ model User {
   stockMoves      StockMove[]
   sales           Sale[]
   listingsTaken   Listing[]         @relation("ListingAssignee")
+  buybackPayouts  BuybackPayout[]
   actionLogs      ActionLog[]
   salaryRules     SalaryRule[]
   salaryEntries   SalaryEntry[]
@@ -700,6 +703,8 @@ model Listing {
   color        String?
   parsedAt     DateTime?
   bonus        Int           @default(0) // фиксированный бонус, начисленный при выкупе, коп.
+  acceptedAt   DateTime? // когда технику приняли в магазин; у выкупа перекупа до приёмки — пусто
+  acceptedById String? // кто из магазина принял
   createdAt    DateTime      @default(now())
 
   company  Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
@@ -1219,4 +1224,21 @@ model TgAccount {
   createdAt DateTime @default(now())
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+// Выплата бонусов за выкуп сотруднику или приглашённому перекупу. К выплате = начислено − выплачено.
+model BuybackPayout {
+  id         String   @id @default(cuid())
+  companyId  String
+  userId     String // кому выплатили
+  amount     Int // коп., больше нуля
+  cashTxId   String? // расход в кассе
+  comment    String?
+  createdById String?
+  createdAt  DateTime @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [companyId, userId], references: [companyId, id])
+
+  @@index([companyId, userId])
 }

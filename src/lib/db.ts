@@ -49,6 +49,7 @@ export const TENANT_MODELS = new Set<string>([
   "IphoneSupplier",
   "IphonePrice",
   "TgAccount",
+  "BuybackPayout",
 ]);
 
 const WHERE_OPS = new Set([

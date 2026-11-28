@@ -8,7 +8,7 @@ import { PAY_LABEL } from "@/lib/domain/cash";
 import { LISTING_STATUS_LABEL, SOURCE_KIND_LABEL } from "@/lib/domain/buyback";
 import { placesFor } from "@/lib/domain/places";
 import { CashboxField, WarehouseField } from "@/components/place-fields";
-import { buyAction, rejectAction, releaseAction, takeAction } from "../../actions";
+import { acceptAction, buyAction, refuseAcceptAction, rejectAction, releaseAction, takeAction } from "../../actions";
 import { BuyVerdict, DeviceChips } from "@/components/market";
 import { CONDITION_LABEL, isCondition, memoryLabel } from "@/lib/market/device";
 import { estimate, suggestedBuyPrice } from "@/lib/market/prices";
@@ -23,6 +23,10 @@ export default async function ListingPage({ params }: { params: Promise<{ id: st
   const admin = can(ctx.user, "buybackSources");
   const mine = l.status === "IN_WORK" && l.assigneeId === ctx.user.id;
   const canAct = mine || (admin && l.status !== "BOUGHT");
+  const partner = ctx.user.role === "PARTNER";
+  const pending = l.status === "BOUGHT" && !l.acceptedAt;
+  const canAccept = pending && can(ctx.user, "stockDocs") && can(ctx.user, "cashOps");
+  const productName = l.model ? `${l.model}${l.memoryGb ? ` ${memoryLabel(l.memoryGb)}` : ""} б/у` : l.title.slice(0, 80);
   const company = ctx.company;
   const est = l.model && l.memoryGb ? await estimate({ db: ctx.db, companyId: ctx.company.id }, l.model, l.memoryGb, { region: company.avitoRegion, condition: isCondition(l.condition) ? l.condition : "GOOD", color: l.color }) : null;
   const market = est?.picked.stats ?? null;
@@ -96,6 +100,8 @@ export default async function ListingPage({ params }: { params: Promise<{ id: st
               <p className="text-sm">
                 {dt(l.boughtAt)} за <b>{rub(l.buyPrice)}</b>
               </p>
+              {pending && <p className="mt-1 text-sm text-amber-600">Перекуп везёт технику в магазин — ждёт приёмки</p>}
+              {l.acceptedAt && l.assignee?.role === "PARTNER" && <p className="mt-1 text-sm text-green-700">Принято в магазин {dt(l.acceptedAt)}</p>}
               {l.product && (
                 <Link href={`/stock/${l.product.id}`} className="mt-2 inline-block text-sm text-blue-600 hover:underline">
                   На складе: {l.product.name}
@@ -104,7 +110,23 @@ export default async function ListingPage({ params }: { params: Promise<{ id: st
             </Card>
           )}
 
-          {canAct && (
+          {canAct && partner && (
+            <Card title="Выкупил">
+              <Form action={buyAction} className="space-y-3" resetOnOk={false}>
+                <input type="hidden" name="id" value={l.id} />
+                <Field label="За сколько выкупили у продавца, ₽ *">
+                  <Input name="buyPrice" inputMode="decimal" required defaultValue={kopToInput(offer && l.price ? Math.min(offer, l.price) : (l.price ?? offer))} />
+                </Field>
+                <Field label="Что за техника *">
+                  <Input name="productName" required defaultValue={productName} />
+                </Field>
+                <p className="text-xs text-slate-500">Выкуп запишется на вас. Привезите технику в магазин: там её примут на склад, отдадут вам деньги за технику и начислят бонус.</p>
+                <Submit>Записать выкуп</Submit>
+              </Form>
+            </Card>
+          )}
+
+          {canAct && !partner && (
             <Card title="Выкупил">
               <Form action={buyAction} className="space-y-3" resetOnOk={false}>
                 <input type="hidden" name="id" value={l.id} />
@@ -112,7 +134,7 @@ export default async function ListingPage({ params }: { params: Promise<{ id: st
                   <Input name="buyPrice" inputMode="decimal" required defaultValue={kopToInput(offer && l.price ? Math.min(offer, l.price) : (l.price ?? offer))} />
                 </Field>
                 <Field label="Название для склада *">
-                  <Input name="productName" required defaultValue={l.model ? `${l.model}${l.memoryGb ? ` ${memoryLabel(l.memoryGb)}` : ""} б/у` : l.title.slice(0, 80)} />
+                  <Input name="productName" required defaultValue={productName} />
                 </Field>
                 <div className="grid grid-cols-2 gap-2">
                   <Field label="Продавать за, ₽">
@@ -134,6 +156,48 @@ export default async function ListingPage({ params }: { params: Promise<{ id: st
                 </div>
                 <p className="text-xs text-slate-500">Техника встанет на склад, сумма уйдёт расходом из кассы.</p>
                 <Submit>Записать выкуп</Submit>
+              </Form>
+            </Card>
+          )}
+
+          {canAccept && (
+            <Card title="Принять в магазин">
+              <Form action={acceptAction} className="space-y-3" resetOnOk={false}>
+                <input type="hidden" name="id" value={l.id} />
+                <p className="text-sm">
+                  Перекуп: <b>{l.assignee?.name}</b>
+                </p>
+                <Field label="Отдаём перекупу за технику, ₽ *">
+                  <Input name="buyPrice" inputMode="decimal" required defaultValue={kopToInput(l.buyPrice)} />
+                </Field>
+                <Field label="Название для склада *">
+                  <Input name="productName" required defaultValue={productName} />
+                </Field>
+                <div className="grid grid-cols-2 gap-2">
+                  <Field label="Продавать за, ₽">
+                    <Input name="salePrice" inputMode="decimal" />
+                  </Field>
+                  <Field label="Оплата">
+                    <Select name="method" defaultValue="CASH">
+                      {Object.entries(PAY_LABEL).map(([k, v]) => (
+                        <option key={k} value={k}>
+                          {v}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <WarehouseField warehouses={warehouses} defaultValue={warehouses.find((w) => /б\/у|бу|айфон|iphone/i.test(w.name))?.id} label="На склад" />
+                  <CashboxField cashboxes={cashboxes} label="Из кассы" />
+                </div>
+                <p className="text-xs text-slate-500">Техника встанет на склад с пометкой «Выкуп перекупа: {l.assignee?.name}», деньги перекупу уйдут расходом из кассы, ему начислится бонус.</p>
+                <Submit>Принять технику</Submit>
+              </Form>
+              <Form action={refuseAcceptAction} className="mt-3 space-y-2" resetOnOk={false}>
+                <input type="hidden" name="id" value={l.id} />
+                <Input name="reason" placeholder="Почему не приняли: не тот телефон, дефект…" />
+                <Submit variant="secondary">Не принимаем</Submit>
               </Form>
             </Card>
           )}

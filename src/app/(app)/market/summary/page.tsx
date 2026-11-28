@@ -6,12 +6,12 @@ import { HBars } from "@/components/charts";
 import { rub } from "@/lib/money";
 import { parseRange } from "@/lib/period";
 import { periodReport } from "@/lib/domain/reports";
-import { buybackResults } from "@/lib/domain/buyback";
+import { BUYBACK_BONUS_CATEGORY, buybackResults } from "@/lib/domain/buyback";
 import { TRANSFER_CATEGORY } from "@/lib/domain/cash";
 import { MarketTabs } from "../tabs";
 
 /** Эти расходы — вложения в товар (вернутся с продажей) или движение денег, а не траты бизнеса. */
-const NOT_COSTS = new Set(["Закупка запчастей", "Выкуп техники", "Инкассация", "Возврат продажи", TRANSFER_CATEGORY]);
+const NOT_COSTS = new Set(["Закупка запчастей", "Выкуп техники", "Инкассация", "Возврат продажи", TRANSFER_CATEGORY, BUYBACK_BONUS_CATEGORY]);
 
 /** Сводка для руководителя: сколько заработали, на что потратили, ремонты, выкупы и чистый итог. */
 export default async function SummaryPage({ searchParams }: { searchParams: Promise<{ from?: string; to?: string }> }) {
@@ -110,7 +110,7 @@ export default async function SummaryPage({ searchParams }: { searchParams: Prom
       <div className="mb-4 grid gap-4 lg:grid-cols-2">
         <Card title="На что потратили">
           <HBars
-            rows={categories.map(([c, v]) => ({ label: NOT_COSTS.has(c) ? `${c} (вложение)` : c, value: v, text: rub(v) }))}
+            rows={categories.map(([c, v]) => ({ label: c === BUYBACK_BONUS_CATEGORY ? `${c} (выплата начисленных бонусов)` : NOT_COSTS.has(c) ? `${c} (вложение)` : c, value: v, text: rub(v) }))}
             empty="Расходов за период нет"
           />
           <p className="mt-3 text-xs text-slate-500">«Вложение» — деньги ушли в товар и вернутся с продажей, в расходы бизнеса не считаются.</p>

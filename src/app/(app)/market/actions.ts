@@ -7,7 +7,7 @@ import { can, requireLocation, requirePermission, type Ctx } from "@/lib/auth";
 import { opt, safe, str } from "@/lib/action";
 import { toKop } from "@/lib/money";
 import { prisma } from "@/lib/db";
-import { addManualListing, buyListing, rejectListing, releaseListing, SUPPORTED_KINDS, takeListing } from "@/lib/domain/buyback";
+import { acceptBuyback, addManualListing, buyListing, payBuybackBonus, refuseBuyback, rejectListing, releaseListing, SUPPORTED_KINDS, takeListing } from "@/lib/domain/buyback";
 import { collectSource } from "@/lib/collectors";
 import { parseVkUrl } from "@/lib/collectors/vk";
 import { parseTelegramUrl } from "@/lib/collectors/telegram";
@@ -47,13 +47,14 @@ export const rejectAction = safe(async (fd) => {
 
 export const buyAction = safe(async (fd) => {
   const ctx = await requirePermission("buyback");
-  const loc = requireLocation(ctx);
+  const partner = ctx.user.role === "PARTNER";
   const id = str(fd, "id");
   const sale = str(fd, "salePrice");
   await buyListing(t(ctx), {
     id,
     actor: actor(ctx),
-    locationId: loc.id,
+    partner,
+    locationId: partner ? null : requireLocation(ctx).id,
     warehouseId: opt(fd, "warehouseId"),
     cashboxId: opt(fd, "cashboxId"),
     buyPrice: toKop(fd.get("buyPrice")),
@@ -63,7 +64,59 @@ export const buyAction = safe(async (fd) => {
   });
   refresh(id);
   revalidatePath("/stock");
-  return "Выкуп записан: техника на складе, расход в кассе, +1 в рейтинг";
+  return partner ? "Выкуп записан на вас. Привезите технику в магазин — после приёмки начислится бонус" : "Выкуп записан: техника на складе, расход в кассе, +1 в рейтинг";
+});
+
+/** Приёмка в магазине выкупа приглашённого перекупа: нужен доступ к складу и кассе. */
+const requireAcceptor = async () => {
+  const ctx = await requirePermission("buyback");
+  if (!can(ctx.user, "stockDocs") || !can(ctx.user, "cashOps")) throw new Error("Принимать выкупы перекупов может сотрудник с доступом к поступлениям и кассе");
+  return ctx;
+};
+
+export const acceptAction = safe(async (fd) => {
+  const ctx = await requireAcceptor();
+  const id = str(fd, "id");
+  const sale = str(fd, "salePrice");
+  await acceptBuyback(t(ctx), {
+    id,
+    actorId: ctx.user.id,
+    locationId: requireLocation(ctx).id,
+    warehouseId: opt(fd, "warehouseId"),
+    cashboxId: opt(fd, "cashboxId"),
+    buyPrice: toKop(fd.get("buyPrice")),
+    productName: str(fd, "productName"),
+    salePrice: sale ? toKop(sale) : undefined,
+    method: (str(fd, "method") || "CASH") as PayMethod,
+  });
+  refresh(id);
+  revalidatePath("/stock");
+  return "Принято: техника на складе с пометкой перекупа, деньги перекупу записаны расходом из кассы";
+});
+
+export const refuseAcceptAction = safe(async (fd) => {
+  const ctx = await requireAcceptor();
+  const id = str(fd, "id");
+  await refuseBuyback(t(ctx), id, ctx.user.id, str(fd, "reason"));
+  refresh(id);
+  return "Отмечено: магазин не принял технику";
+});
+
+export const payBonusAction = safe(async (fd) => {
+  const ctx = await requirePermission("buybackSources");
+  if (!can(ctx.user, "cashOps")) throw new Error("Нет права записывать расходы в кассе");
+  await payBuybackBonus(t(ctx), {
+    userId: str(fd, "userId"),
+    actorId: ctx.user.id,
+    locationId: requireLocation(ctx).id,
+    cashboxId: opt(fd, "cashboxId"),
+    amount: toKop(fd.get("amount")),
+    method: (str(fd, "method") || "CASH") as PayMethod,
+    comment: str(fd, "comment"),
+  });
+  refresh();
+  revalidatePath("/cash");
+  return "Выплата записана расходом из кассы";
 });
 
 export const addManualAction = safe(async (fd) => {

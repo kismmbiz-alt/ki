@@ -147,7 +147,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     },
   ]
     .filter((n) => n.show)
-    .map(({ show: _show, ...n }) => n);
+    // приглашённый перекуп видит только «Рынок» и свои настройки (пароль, 2FA)
+    .filter((n) => role !== "PARTNER" || n.href.startsWith("/market") || n.href === "/settings")
+    .map(({ show: _show, ...n }) => (role === "PARTNER" && n.href === "/settings" ? { ...n, children: [] } : n));
 
   return (
     <div className={`min-h-screen md:flex ${dark ? "theme-dark" : ""}`}>

@@ -12,7 +12,7 @@ export default async function NewOrderPage({ searchParams }: { searchParams: Pro
   const { db, location, user, company } = await requireUser();
   const [client, staff, sources, dicts] = await Promise.all([
     clientId ? db.client.findUnique({ where: { id: clientId } }) : null,
-    db.user.findMany({ where: { isActive: true }, orderBy: { name: "asc" } }),
+    db.user.findMany({ where: { isActive: true, role: { not: "PARTNER" } }, orderBy: { name: "asc" } }),
     db.adSource.findMany({ where: { isActive: true }, orderBy: { name: "asc" } }),
     loadDictionaries({ db, companyId: company.id }),
   ]);

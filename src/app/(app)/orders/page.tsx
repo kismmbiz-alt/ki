@@ -25,7 +25,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       take: 300,
     }),
     db.orderStatus.findMany({ orderBy: { sort: "asc" } }),
-    db.user.findMany({ where: { isActive: true }, orderBy: { name: "asc" } }),
+    db.user.findMany({ where: { isActive: true, role: { not: "PARTNER" } }, orderBy: { name: "asc" } }),
     db.order.groupBy({ by: ["statusId"], where: baseWhere, _count: true }),
     loadDictionaries({ db, companyId: company.id }),
   ]);

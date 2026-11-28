@@ -6,7 +6,7 @@ import bcrypt from "bcryptjs";
 import { authenticator } from "otplib";
 import type { Role } from "@prisma/client";
 import { prisma, tenantDb } from "./db";
-import { ALL_PERMS, can, isPerm, ROLE_PERMS, type Permission } from "./perms";
+import { ALL_PERMS, can, isPerm, partnerMayOpen, ROLE_PERMS, type Permission } from "./perms";
 import { isPlatformAdmin } from "./platform/admin";
 import { hasAccess } from "./platform/approval";
 
@@ -130,6 +130,14 @@ export async function requireUser(opts: { allowInReadOnlySupport?: boolean } = {
   // новый партнёр ждёт подтверждения заявки или оплаты
   if (!support && !platformAdmin && !hasAccess(session.user.company.approval)) redirect("/pending");
   const base = support ? support.owner : session.user;
+  // приглашённый перекуп видит только «Рынок»: путь страницы подставляет middleware
+  if (base.role === "PARTNER") {
+    const path = (await headers()).get("x-path") ?? "";
+    if (!partnerMayOpen(path)) {
+      if ((await headers()).get("next-action")) throw new Error("Перекупу доступен только раздел «Рынок»");
+      redirect("/market/search");
+    }
+  }
   if (support && !support.write && !opts.allowInReadOnlySupport && (await headers()).get("next-action"))
     throw new Error("Режим поддержки: только просмотр. Компания не разрешила вносить изменения.");
   if (!support && (!session.user.lastSeenAt || Date.now() - session.user.lastSeenAt.getTime() > SEEN_EVERY_MS))
@@ -231,4 +239,5 @@ export const ROLE_LABEL: Record<Role, string> = {
   ADMIN: "Администратор",
   MANAGER: "Приёмщик",
   MASTER: "Мастер",
+  PARTNER: "Приглашённый перекуп",
 };

@@ -84,6 +84,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
       <PageHeader title={p.name} back={p.isService ? "/stock?t=works" : "/stock"}>
         {p.isService && <span className="rounded-md bg-violet-100 px-2 py-1 text-xs font-medium text-violet-700">работа / услуга</span>}
         {!p.isActive && <span className="rounded-md bg-slate-100 px-2 py-1 text-xs text-slate-500">в архиве</span>}
+        {p.description?.startsWith("Выкуп перекупа:") && <span className="rounded-md bg-violet-100 px-2 py-1 text-xs font-medium text-violet-700">{p.description}</span>}
       </PageHeader>
       <div className="grid gap-4 xl:grid-cols-[1fr_380px]">
         <div className="min-w-0 space-y-4">
