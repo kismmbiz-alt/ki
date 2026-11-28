@@ -4,6 +4,8 @@ import { tenant } from "@/lib/db";
 import { createCompany } from "@/lib/domain/company";
 import { orderTotals } from "@/lib/domain/orders";
 import { importHistory, type HistoryData } from "@/lib/domain/history-import";
+import { createSale } from "@/lib/domain/sales";
+import { receiveStock } from "@/lib/domain/stock";
 
 const uniq = () => Math.random().toString(36).slice(2, 8);
 
@@ -185,11 +187,30 @@ describe("перенос истории из LiveSklad", () => {
     expect(twice).toMatchObject({ addedPayments: 0, deleted: 0, relinked: 0 });
   });
 
+  it("проверочная продажа из CRM уступает номер чеку LiveSklad", async () => {
+    const a = await createCompany({ companyName: "Д", ownerName: "Кирилл Иванов", email: `k-${uniq()}@test.ru`, password: "password123" });
+    const t = tenant(a.company.id);
+    const o = { locationId: a.location.id, userId: a.owner.id, dryRun: false };
+    await importHistory(t, { sales: [data.sales![0]] }, o); // №2061, следующий номер в CRM — 2062
+    const p = await t.db.product.create({ data: { companyId: a.company.id, name: "Стекло", price: 2000 } });
+    await receiveStock(t, { productId: p.id, locationId: a.location.id, qty: 5, cost: 1000, userId: a.owner.id });
+    const test = await createSale(t, { locationId: a.location.id, userId: a.owner.id, method: "CARD", items: [{ productId: p.id, qty: 1 }] });
+    const ls = { number: test.number, createdAt: "2026-11-01T11:23:00+05:00", items: [{ name: "Чехол", qty: 1, price: 490 }], payments: [{ amount: 490, method: "Наличными" }] };
+    const dry = await importHistory(t, { sales: [ls], dropSales: [test.number] }, { ...o, dryRun: true });
+    expect(dry).toMatchObject({ droppedSales: 1, sales: 1 });
+    const rep = await importHistory(t, { sales: [ls], dropSales: [test.number, 2061] }, o);
+    expect(rep).toMatchObject({ droppedSales: 1, sales: 1 });
+    expect(rep.errors).toEqual(["Продажа №2061: не проверочная, не удаляю"]);
+    const sale = await t.db.sale.findFirstOrThrow({ where: { number: test.number }, include: { transactions: true } });
+    expect(sale.transactions.map((x) => x.amount)).toEqual([49000]);
+    expect((await t.db.stock.findFirstOrThrow({ where: { productId: p.id } })).qty).toBe(5);
+  });
+
   it("клиент без телефона переносится по имени", async () => {
     const a = await createCompany({ companyName: "В", ownerName: "Кирилл Иванов", email: `k-${uniq()}@test.ru`, password: "password123" });
     const t = tenant(a.company.id);
     const o = { locationId: a.location.id, userId: a.owner.id, dryRun: false };
-    const ord = { ...data.orders![0], number: 70, client: { name: "Сахабутдинов Салават", phone: "Адрес" }, payments: [] };
+    const ord = { ...data.orders![0], number: 70, client: { name: "Сахабутдинов Салават", phone: "" }, payments: [] };
     const rep = await importHistory(t, { orders: [ord] }, o);
     expect(rep).toMatchObject({ orders: 1, clients: 1, errors: [] });
     expect(await t.db.client.findFirstOrThrow({ where: { name: "Сахабутдинов Салават" } })).toMatchObject({ phone: "" });

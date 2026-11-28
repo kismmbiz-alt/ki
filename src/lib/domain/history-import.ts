@@ -2,6 +2,7 @@ import type { PayMethod, StatusKind } from "@prisma/client";
 import { prisma, type Tenant } from "../db";
 import { defaultCashboxId } from "./places";
 import { normalizePhone } from "./orders";
+import { moveStockTx } from "./stock";
 
 /**
  * Перенос истории из старой CRM (LiveSklad): заказы и продажи с их настоящими датами.
@@ -69,7 +70,8 @@ export type HistCash = {
 /** операция, удалённая в LiveSklad: в CRM помечается удалённой (сумма обнуляется, исходная сохраняется) */
 /** live — сколько НЕ удалённых операций с той же датой и суммой есть в LiveSklad (их нельзя помечать удалёнными). */
 export type HistDeleted = { at: string; amount: number; live?: number };
-export type HistoryData = { orders?: HistOrder[]; sales?: HistSale[]; cash?: HistCash[]; deleted?: HistDeleted[] };
+/** dropSales — номера проверочных продаж, проведённых прямо в CRM, которые заняли номера чеков LiveSklad (владелец разрешил удалить). */
+export type HistoryData = { orders?: HistOrder[]; sales?: HistSale[]; cash?: HistCash[]; deleted?: HistDeleted[]; dropSales?: number[] };
 export type HistoryReport = {
   orders: number;
   sales: number;
@@ -88,6 +90,7 @@ export type HistoryReport = {
   deleted: number;
   restored: number;
   addedPayments: number;
+  droppedSales: number;
   cashboxes: string[];
   errors: string[];
 };
@@ -128,7 +131,7 @@ function check(data: HistoryData) {
   for (const o of data.orders ?? []) {
     if (!Number.isInteger(o.number) || o.number <= 0) throw new Error(`Заказ без номера: ${JSON.stringify(o).slice(0, 80)}`);
     if (!date(o.createdAt)) throw new Error(`Заказ №${o.number}: нет даты`);
-    if (!o.client?.phone) throw new Error(`Заказ №${o.number}: нет телефона клиента`);
+    if (!o.client?.phone && !o.client?.name) throw new Error(`Заказ №${o.number}: нет клиента`);
   }
   for (const s of data.sales ?? []) {
     if (!Number.isInteger(s.number) || s.number <= 0) throw new Error(`Продажа без номера`);
@@ -139,7 +142,7 @@ function check(data: HistoryData) {
 export async function importHistory(t: Tenant, data: HistoryData, o: { locationId: string; userId: string; dryRun: boolean }): Promise<HistoryReport> {
   check(data);
   const { db, companyId } = t;
-  const rep: HistoryReport = { orders: 0, sales: 0, skippedOrders: [], skippedSales: [], clients: 0, products: 0, orderPaid: 0, salesPaid: 0, returns: 0, cash: 0, cashSum: 0, skippedCash: 0, relinked: 0, deleted: 0, restored: 0, addedPayments: 0, cashboxes: [], errors: [] };
+  const rep: HistoryReport = { orders: 0, sales: 0, skippedOrders: [], skippedSales: [], clients: 0, products: 0, orderPaid: 0, salesPaid: 0, returns: 0, cash: 0, cashSum: 0, skippedCash: 0, relinked: 0, deleted: 0, restored: 0, addedPayments: 0, droppedSales: 0, cashboxes: [], errors: [] };
   const users = await db.user.findMany({ select: { id: true, name: true } });
   const userId = userMatcher(users);
   const defaultBox = await defaultCashboxId(db, o.locationId);
@@ -368,6 +371,31 @@ export async function importHistory(t: Tenant, data: HistoryData, o: { locationI
     byName.set(name.toLowerCase(), p.id);
     if (sku) bySku.set(sku.toLowerCase(), p.id);
     return p.id;
+  }
+
+  // проверочные продажи из CRM, занявшие номера LiveSklad: удалить целиком (товар вернуть на склад)
+  for (const n of data.dropSales ?? []) {
+    const sid = saleIds.get(n);
+    if (!sid) continue;
+    const sale = await db.sale.findUniqueOrThrow({ where: { id: sid }, include: { items: true, transactions: true } });
+    const imported = sale.transactions.some((x) => /перенос из LiveSklad/.test(x.comment ?? ""));
+    const returned = await db.sale.count({ where: { returnOfId: sid } });
+    if (sale.isReturn || imported || returned) {
+      rep.errors.push(`Продажа №${n}: не проверочная, не удаляю`);
+      continue;
+    }
+    rep.droppedSales++;
+    haveSales.delete(n);
+    saleIds.delete(n);
+    if (o.dryRun) continue;
+    await db.$transaction(async (tx) => {
+      for (const it of sale.items)
+        if (it.productId) await moveStockTx(tx, { productId: it.productId, warehouseId: sale.warehouseId, locationId: sale.locationId, qty: it.qty, type: "ADJUST", userId: o.userId, comment: `Удалена проверочная продажа №${n}` });
+      await tx.bonusTx.deleteMany({ where: { saleId: sid } });
+      await tx.cashTransaction.deleteMany({ where: { saleId: sid } });
+      await tx.saleItem.deleteMany({ where: { saleId: sid } });
+      await tx.sale.delete({ where: { id: sid } });
+    });
   }
 
   for (const s of data.sales ?? []) {
