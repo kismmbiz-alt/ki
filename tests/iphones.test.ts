@@ -4,7 +4,7 @@ import { tenant } from "@/lib/db";
 import { createCompany } from "@/lib/domain/company";
 import { parseIphonePrice } from "@/lib/iphones/parse";
 import { esimOnly, noteInfo, regionLabel } from "@/lib/iphones/guide";
-import { calcPrice, extrasState, readConfig } from "@/lib/iphones/config";
+import { calcPrice, extrasState, lastScheduled, parseTimes, readConfig } from "@/lib/iphones/config";
 import { importManual, pickPricePosts, priceItem, priceList } from "@/lib/iphones/domain";
 
 const uniq = () => Math.random().toString(36).slice(2, 8);
@@ -167,6 +167,20 @@ describe("цена клиенту и плюшки", () => {
     expect(s3.left).toBe(349800 - 230000);
     // бюджет меньше выбранного — лишнее снимается
     expect(extrasState(cfg, 60000, ["glass", "case"]).chosen).toEqual(["glass"]);
+  });
+});
+
+describe("обновление по расписанию", () => {
+  it("время и последний слот по екатеринбургскому времени", () => {
+    expect(parseTimes("14:00, 9.30 18 25:00 abc")).toEqual(["09:30", "14:00", "18:00"]);
+    const cfg = { refreshAt: ["14:00"], timeZone: "Asia/Yekaterinburg" };
+    // 14:20 по Екатеринбургу = 09:20 UTC → слот сегодня 09:00 UTC
+    expect(lastScheduled(cfg, new Date("2026-11-28T09:20:00Z"))!.toISOString()).toBe("2026-11-28T09:00:00.000Z");
+    // 13:00 по Екатеринбургу → вчерашний слот
+    expect(lastScheduled(cfg, new Date("2026-11-28T08:00:00Z"))!.toISOString()).toBe("2026-11-27T09:00:00.000Z");
+    expect(lastScheduled({ refreshAt: [], timeZone: "Asia/Yekaterinburg" })).toBeNull();
+    expect(readConfig({}).refreshAt).toEqual(["14:00"]);
+    expect(readConfig({ refreshAt: [] }).refreshAt).toEqual([]);
   });
 });
 

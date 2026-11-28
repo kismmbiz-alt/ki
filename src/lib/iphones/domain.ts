@@ -3,7 +3,7 @@ import type { IphoneSupplier } from "@prisma/client";
 import { prisma, tenant, type Tenant } from "../db";
 import { unseal } from "../crypto";
 import { parseIphonePrice, type ParsedIphone } from "./parse";
-import { calcPrice, extrasFitCount, readConfig, type IphoneConfig } from "./config";
+import { calcPrice, extrasFitCount, lastScheduled, readConfig, type IphoneConfig } from "./config";
 import { accountPosts, channelOf, tgError, webPosts, withClient, type TgPost } from "./telegram";
 
 /** Как часто перечитывать прайс поставщика. */
@@ -11,7 +11,7 @@ export const REFRESH_EVERY_MIN = 5;
 /** Пост считается прайсом iPhone, если в нём нашлось хотя бы столько моделей. */
 const MIN_ITEMS = 3;
 /** Через сколько часов без обновления менеджер видит предупреждение. */
-export const STALE_HOURS = 24;
+export const STALE_HOURS = 26;
 
 export async function loadConfig(companyId: string): Promise<IphoneConfig> {
   const c = await prisma.company.findUniqueOrThrow({ where: { id: companyId }, select: { iphoneConfig: true } });
@@ -142,15 +142,27 @@ export async function refreshDueIphones(limit = 10) {
   const list = await prisma.iphoneSupplier.findMany({
     where: { isActive: true, url: { not: "" }, OR: [{ lastCheckedAt: null }, { lastCheckedAt: { lt: due } }] },
     orderBy: { lastCheckedAt: { sort: "asc", nulls: "first" } },
-    take: limit,
+    include: { company: { select: { iphoneConfig: true } } },
+    take: 200,
   });
+  let done = 0;
   for (const s of list) {
+    if (done >= limit) break;
+    // по расписанию руководителя (например, каждый день в 14:00): ждём, пока наступит время
+    const slot = lastScheduled(readConfig(s.company.iphoneConfig));
+    if (slot && s.lastCheckedAt && s.lastCheckedAt >= slot && !s.lastError) continue; // после ошибки пробуем снова через 5 мин
     const claim = await prisma.iphoneSupplier.updateMany({ where: { id: s.id, lastCheckedAt: s.lastCheckedAt }, data: { lastCheckedAt: new Date() } });
     if (claim.count !== 1) continue;
+    done++;
     await refreshSupplier(tenant(s.companyId), s.id);
     await new Promise((r) => setTimeout(r, 1500));
   }
-  return list.length;
+  return done;
+}
+
+/** Текст «когда обновляется прайс» для экранов. */
+export function scheduleText(cfg: IphoneConfig) {
+  return cfg.refreshAt.length ? `каждый день в ${cfg.refreshAt.join(", ")}` : `каждые ${REFRESH_EVERY_MIN} мин`;
 }
 
 // ---------- что видит менеджер ----------

@@ -13,6 +13,8 @@ export type IphoneConfig = {
   extras: Extra[];
   minProfit: number; // меньше этой прибыли с телефона не опускаемся даже с плюшками
   roundTo: number; // округлять цену клиенту вверх до, коп. (100 ₽ = 10000)
+  refreshAt: string[]; // во сколько обновлять прайс каждый день ("14:00"); пусто — каждые 5 минут
+  timeZone: string; // часовой пояс для refreshAt
 };
 
 export const DEFAULT_CONFIG: IphoneConfig = {
@@ -28,6 +30,8 @@ export const DEFAULT_CONFIG: IphoneConfig = {
   ],
   minProfit: 200000,
   roundTo: 50000,
+  refreshAt: ["14:00"],
+  timeZone: "Asia/Yekaterinburg",
 };
 
 const num = (v: unknown, def = 0) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v) : def);
@@ -51,7 +55,53 @@ export function readConfig(raw: unknown): IphoneConfig {
       .filter((e) => e.id && e.name),
     minProfit: Math.max(0, num(r.minProfit, DEFAULT_CONFIG.minProfit)),
     roundTo: Math.max(100, num(r.roundTo, DEFAULT_CONFIG.roundTo)),
+    refreshAt: Array.isArray(r.refreshAt) ? parseTimes(r.refreshAt.join(",")) : [...DEFAULT_CONFIG.refreshAt],
+    timeZone: validZone(r.timeZone) ? (r.timeZone as string) : DEFAULT_CONFIG.timeZone,
   };
+}
+
+const validZone = (z: unknown) => {
+  if (typeof z !== "string" || !z) return false;
+  try {
+    new Intl.DateTimeFormat("ru", { timeZone: z });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** «14:00, 9.30, 18» → ["09:30", "14:00", "18:00"]. Неверное время пропускается. */
+export function parseTimes(s: string): string[] {
+  const out = new Set<string>();
+  for (const part of s.split(/[,;\s]+/)) {
+    const m = /^(\d{1,2})(?:[:.](\d{2}))?$/.exec(part.trim());
+    if (!m) continue;
+    const h = Number(m[1]);
+    const mi = Number(m[2] ?? 0);
+    if (h > 23 || mi > 59) continue;
+    out.add(`${String(h).padStart(2, "0")}:${String(mi).padStart(2, "0")}`);
+  }
+  return [...out].sort().slice(0, 12);
+}
+
+/** Последний момент обновления по расписанию (не позже now). null — расписания нет, обновляем постоянно. */
+export function lastScheduled(cfg: Pick<IphoneConfig, "refreshAt" | "timeZone">, now = new Date()): Date | null {
+  if (!cfg.refreshAt.length) return null;
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", { timeZone: cfg.timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })
+      .formatToParts(now)
+      .map((p) => [p.type, Number(p.value)]),
+  );
+  const local = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
+  const offset = local - Math.floor(now.getTime() / 1000) * 1000;
+  let best = -Infinity;
+  for (const t of cfg.refreshAt) {
+    const [h, m] = t.split(":").map(Number);
+    let slot = Date.UTC(parts.year, parts.month - 1, parts.day, h, m);
+    if (slot > local) slot -= 864e5;
+    best = Math.max(best, slot);
+  }
+  return new Date(best - offset);
 }
 
 export type Calc = {

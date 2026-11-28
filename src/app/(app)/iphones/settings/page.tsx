@@ -8,6 +8,7 @@ import { IphoneTabs } from "../tabs";
 import { saveConfigAction } from "../actions";
 
 const pctIn = (v: number) => String(v / 100);
+const zoneLabel = (z: string) => (z === "Asia/Yekaterinburg" ? "екатеринбургское" : z === "Europe/Moscow" ? "московское" : `по поясу ${z}`);
 const th = "px-2 py-1.5 text-left text-xs font-medium text-slate-500";
 const td = "px-2 py-1.5 align-top";
 
@@ -142,6 +143,18 @@ export default async function IphoneSettingsPage() {
               <Field label="Округлять цену клиенту вверх до, ₽" hint="например, 500 — цена будет 112 500, а не 112 380">
                 <Input name="roundTo" inputMode="decimal" defaultValue={kopToInput(cfg.roundTo)} />
               </Field>
+              <Submit>Сохранить всё</Submit>
+            </div>
+          </Card>
+          <Card title="Обновление прайса">
+            <div className="space-y-3">
+              <Field label="Во сколько обновлять каждый день" hint="например, 14:00 или 10:00, 14:00. Пусто — каждые 5 минут">
+                <Input name="refreshAt" placeholder="14:00" defaultValue={cfg.refreshAt.join(", ")} />
+              </Field>
+              <p className="text-xs text-slate-500">
+                Время {zoneLabel(cfg.timeZone)}. Цены у менеджеров меняются только в это время, весь день прайс одинаковый. Обновить сразу можно
+                кнопкой у поставщика.
+              </p>
               <Submit>Сохранить всё</Submit>
             </div>
           </Card>
