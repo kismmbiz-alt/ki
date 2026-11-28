@@ -10,7 +10,6 @@ import {
   Settings,
   ShieldCheck,
   ShoppingCart,
-  Smartphone,
   Sun,
   Gift,
   Wallet,
@@ -75,32 +74,20 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       ]),
     },
     {
-      href: "/market",
+      href: has("buyback") ? "/market" : has("marketSummary") ? "/market/summary" : "/iphones",
       label: "Рынок",
       icon: <HandCoins {...I} />,
-      show: has("buyback") || has("marketSummary"),
+      show: has("buyback") || has("marketSummary") || has("iphones") || has("iphonesAdmin"),
+      match: ["/market", "/iphones"],
       children: sub([
         { href: "/market", label: "Оценка", exact: true, show: has("buyback") },
         { href: "/market/search", label: "Поиск", show: has("buyback") },
         { href: "/market/results", label: "Результаты", show: has("buyback") },
         { href: "/market/summary", label: "Сводка", show: has("marketSummary") },
+        { href: "/iphones", label: "Новые iPhone", show: has("iphones") || has("iphonesAdmin") },
         { href: "/market/sources", label: "Источники", show: has("buybackSources") },
         { href: "/market/settings", label: "Настройки", show: has("buybackSources") },
       ]),
-    },
-    {
-      href: "/iphones",
-      label: "Новые iPhone",
-      icon: <Smartphone {...I} />,
-      show: has("iphones") || has("iphonesAdmin"),
-      children: has("iphonesAdmin")
-        ? [
-            { href: "/iphones", label: "Прайс", exact: true },
-            { href: "/iphones/settings", label: "Наценка и плюшки" },
-            { href: "/iphones/suppliers", label: "Поставщики" },
-            { href: "/iphones/telegram", label: "Telegram" },
-          ]
-        : undefined,
     },
     {
       href: has("cash") ? "/cash" : has("journal") ? "/cash/journal" : "/cash/salary",
