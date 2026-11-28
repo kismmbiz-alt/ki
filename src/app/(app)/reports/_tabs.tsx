@@ -2,7 +2,7 @@ import { NavLink } from "@/components/nav-link";
 
 export function ReportsTabs() {
   return (
-    <div className="tabbar mb-4 flex-wrap">
+    <div className="tabbar tabbar-dup mb-4 flex-wrap">
       <NavLink href="/reports" exact>
         Отчёты
       </NavLink>

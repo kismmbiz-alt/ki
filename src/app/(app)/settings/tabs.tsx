@@ -24,7 +24,7 @@ export async function SettingsTabs(_props: { admin?: boolean } = {}) {
       : []),
   ];
   return (
-    <div className="tabbar scroll-thin mb-4 overflow-x-auto">
+    <div className="tabbar tabbar-dup scroll-thin mb-4 overflow-x-auto">
       {tabs.map((t) => (
         <NavLink key={t.href} href={t.href}>
           {t.label}

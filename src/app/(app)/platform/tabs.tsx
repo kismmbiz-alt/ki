@@ -9,7 +9,7 @@ export function PlatformTabs() {
     { href: "/platform/support", label: "Журнал поддержки" },
   ];
   return (
-    <div className="tabbar scroll-thin mb-4 overflow-x-auto">
+    <div className="tabbar tabbar-dup scroll-thin mb-4 overflow-x-auto">
       {tabs.map((t) => (
         <NavLink key={t.href} href={t.href} exact={t.exact}>
           {t.label}

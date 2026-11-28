@@ -126,6 +126,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         { href: "/settings/positions", label: "Должности и права", show: has("users") },
         { href: "/settings/statuses", label: "Статусы", show: has("settings") },
         { href: "/settings/prices", label: "Цены", show: has("settings") },
+        { href: "/sales/tiles", label: "Плитки продажи", show: has("settings") },
         { href: "/settings/bonus", label: "Бонусная система", show: has("settings") },
         { href: "/settings/prints", label: "Печатные формы", show: has("settings") },
         { href: "/settings/catalog", label: "Прайс и источники", show: has("settings") },
