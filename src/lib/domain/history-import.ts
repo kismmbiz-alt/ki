@@ -87,6 +87,7 @@ export type HistoryReport = {
   relinked: number;
   deleted: number;
   restored: number;
+  addedPayments: number;
   cashboxes: string[];
   errors: string[];
 };
@@ -138,7 +139,7 @@ function check(data: HistoryData) {
 export async function importHistory(t: Tenant, data: HistoryData, o: { locationId: string; userId: string; dryRun: boolean }): Promise<HistoryReport> {
   check(data);
   const { db, companyId } = t;
-  const rep: HistoryReport = { orders: 0, sales: 0, skippedOrders: [], skippedSales: [], clients: 0, products: 0, orderPaid: 0, salesPaid: 0, returns: 0, cash: 0, cashSum: 0, skippedCash: 0, relinked: 0, deleted: 0, restored: 0, cashboxes: [], errors: [] };
+  const rep: HistoryReport = { orders: 0, sales: 0, skippedOrders: [], skippedSales: [], clients: 0, products: 0, orderPaid: 0, salesPaid: 0, returns: 0, cash: 0, cashSum: 0, skippedCash: 0, relinked: 0, deleted: 0, restored: 0, addedPayments: 0, cashboxes: [], errors: [] };
   const users = await db.user.findMany({ select: { id: true, name: true } });
   const userId = userMatcher(users);
   const defaultBox = await defaultCashboxId(db, o.locationId);
@@ -215,12 +216,45 @@ export async function importHistory(t: Tenant, data: HistoryData, o: { locationI
       // заказ уже перенесён: разнести его оплаты по кассам
       if (o.dryRun) for (const p of h.payments) await boxId(p.cashbox);
       else if (h.payments.some((p) => p.cashbox)) {
-        const txs = await db.cashTransaction.findMany({ where: { orderId: orderIds.get(h.number)! }, select: { id: true, amount: true, createdAt: true } });
+        const oid = orderIds.get(h.number)!;
+        const txs = await db.cashTransaction.findMany({ where: { orderId: oid }, select: { id: true, amount: true, createdAt: true } });
+        const left = [...txs];
+        const take = (amount: number, at: number | undefined) => {
+          let i = left.findIndex((x) => x.amount === amount && (at == null || x.createdAt.getTime() === at));
+          if (i < 0) i = left.findIndex((x) => x.amount === amount);
+          return i < 0 ? null : left.splice(i, 1)[0];
+        };
         for (const p of h.payments) {
           if (!p.cashbox) continue;
           const at = date(p.at)?.getTime();
-          const hit = txs.filter((x) => x.amount === kop(p.amount) && (at == null || x.createdAt.getTime() === at)).map((x) => x.id);
-          await relink(hit, await boxId(p.cashbox));
+          const amount = kop(p.amount);
+          if (!amount) continue;
+          const box = await boxId(p.cashbox);
+          const x = take(amount, at);
+          if (x) {
+            await relink([x.id], box);
+            if (at != null && x.createdAt.getTime() !== at) {
+              await db.cashTransaction.update({ where: { id: x.id }, data: { createdAt: new Date(at) } });
+              rep.relinked++;
+            }
+            continue;
+          }
+          // оплата внесена в LiveSklad после прошлого переноса — добавить
+          await db.cashTransaction.create({
+            data: {
+              companyId,
+              locationId: o.locationId,
+              cashboxId: box,
+              userId: o.userId,
+              orderId: oid,
+              amount,
+              method: payMethod(p.method),
+              category: amount < 0 ? "Возврат по заказу" : "Оплата заказа",
+              comment: `Заказ №${h.number} (перенос из LiveSklad)`,
+              createdAt: at != null ? new Date(at) : new Date(),
+            },
+          });
+          rep.addedPayments++;
         }
       }
       continue;
@@ -359,8 +393,16 @@ export async function importHistory(t: Tenant, data: HistoryData, o: { locationI
         }
         const retId = saleIds.get(RETURN_BASE + s.number);
         if (retId) {
-          const ret = await db.cashTransaction.findMany({ where: { saleId: retId }, select: { id: true } });
+          const ret = await db.cashTransaction.findMany({ where: { saleId: retId }, select: { id: true, createdAt: true } });
           await relink(ret.map((x) => x.id), s.returned?.cashbox ? await boxId(s.returned.cashbox) : box);
+          // дата возврата — как в движении денег LiveSklad
+          const rat = date(s.returned?.at ?? null);
+          if (rat) {
+            for (const x of ret.filter((x) => x.createdAt.getTime() !== rat.getTime())) {
+              await db.cashTransaction.update({ where: { id: x.id }, data: { createdAt: rat } });
+              rep.relinked++;
+            }
+          }
         }
       }
       continue;
@@ -553,7 +595,9 @@ export async function importHistory(t: Tenant, data: HistoryData, o: { locationI
     if (seenDel.has(key)) continue;
     seenDel.add(key);
     const live = d.live ?? 0;
-    const alive = await db.cashTransaction.findMany({ where: { createdAt: at, amount, deletedAt: null }, select: { id: true, amount: true }, orderBy: { id: "asc" } });
+    const alive = (await db.cashTransaction.findMany({ where: { createdAt: at, amount, deletedAt: null }, select: { id: true, amount: true, orderId: true, saleId: true }, orderBy: { id: "asc" } }))
+      // привязанные к заказу или чеку — первыми: лишней считается «голая» строка
+      .sort((a, b) => Number(!(a.orderId || a.saleId)) - Number(!(b.orderId || b.saleId)));
     const dead = await db.cashTransaction.findMany({ where: { createdAt: at, origAmount: amount, deletedAt: { not: null } }, select: { id: true }, orderBy: { id: "asc" } });
     const lsDeleted = (data.deleted ?? []).filter((x) => date(x.at)?.getTime() === at.getTime() && kop(x.amount) === amount).length;
     // лишние живые — пометить удалёнными (не больше, чем удалено в LiveSklad)

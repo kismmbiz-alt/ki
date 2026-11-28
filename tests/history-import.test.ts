@@ -160,6 +160,31 @@ describe("перенос истории из LiveSklad", () => {
     expect(await t.db.cashTransaction.findUniqueOrThrow({ where: { id: live.id } })).toMatchObject({ amount: -90000, deletedAt: null });
   });
 
+  it("повторный перенос: новые оплаты старых заказов, дата и касса возврата, лишняя «голая» строка", async () => {
+    const a = await createCompany({ companyName: "Г", ownerName: "Кирилл Иванов", email: `k-${uniq()}@test.ru`, password: "password123" });
+    const t = tenant(a.company.id);
+    const o = { locationId: a.location.id, userId: a.owner.id, dryRun: false };
+    await importHistory(t, data, o);
+    // в октябре оплату заказа перенесли ещё и отдельной строкой без привязки к заказу
+    await importHistory(t, { cash: [{ at: "2026-10-07T16:27:00+05:00", amount: 3500, method: "Наличными", category: "Оплата заказа", comment: "Документ A188" }] }, o);
+    const again: HistoryData = {
+      orders: [{ ...data.orders![0], payments: [...data.orders![0].payments.map((p) => ({ ...p, cashbox: "Ремонт" })), { at: "2026-11-01T14:05:00+05:00", amount: 5000, method: "Безналом", cashbox: "Ремонт" }] }],
+      sales: [{ ...data.sales![1], cashbox: "Б/У Техника", returned: { ...data.sales![1].returned!, at: "2026-10-25T16:40:00+05:00", cashbox: "Касса" } }],
+      deleted: [{ at: "2026-10-07T16:27:00+05:00", amount: 3500, live: 1 }],
+    };
+    const rep = await importHistory(t, again, o);
+    expect(rep).toMatchObject({ addedPayments: 1, deleted: 1, errors: [] });
+    const order = await t.db.order.findFirstOrThrow({ include: { payments: true } });
+    expect(order.payments.filter((x) => !x.deletedAt).map((x) => x.amount).sort()).toEqual([350000, 500000]);
+    const bare = await t.db.cashTransaction.findFirstOrThrow({ where: { comment: "Документ A188" } });
+    expect(bare.deletedAt).toBeTruthy();
+    const ret = await t.db.sale.findFirstOrThrow({ where: { isReturn: true }, include: { transactions: { include: { cashbox: true } } } });
+    expect(ret.transactions[0].createdAt.toISOString()).toBe(new Date("2026-10-25T16:40:00+05:00").toISOString());
+    expect(ret.transactions[0].cashbox.name).toBe("Касса");
+    const twice = await importHistory(t, again, o);
+    expect(twice).toMatchObject({ addedPayments: 0, deleted: 0, relinked: 0 });
+  });
+
   it("клиент без телефона переносится по имени", async () => {
     const a = await createCompany({ companyName: "В", ownerName: "Кирилл Иванов", email: `k-${uniq()}@test.ru`, password: "password123" });
     const t = tenant(a.company.id);
