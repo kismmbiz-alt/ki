@@ -171,6 +171,7 @@ model Company {
   cashboxes      Cashbox[]
   actionLogs     ActionLog[]
   marketPrices   MarketSnapshot[]
+  ownPrices      MarketOwnPrice[]
   priceTypes     PriceType[]
   supportLogs    SupportLog[]
   productPrices  ProductPrice[]
@@ -735,6 +736,26 @@ model MarketSnapshot {
 
   @@unique([companyId, model, memoryGb, day])
   @@index([companyId, day])
+}
+
+/** «Наша оценка»: прайс выкупа, который администратор загружает из Excel. Новая загрузка заменяет весь прайс компании. */
+model MarketOwnPrice {
+  id          String   @id @default(cuid())
+  companyId   String
+  model       String // iPhone 13 Pro — как в списке моделей «Рынка»
+  memoryGb    Int
+  condition   String   @default("") // NEW/EXCELLENT/GOOD/FAIR/REPAIR; пусто — для любого состояния
+  buyPrice    Int? // рекомендуемая цена выкупа, коп.
+  marketPrice Int? // рыночная стоимость по нашему мнению, коп.
+  note        String   @default("")
+  sortKey     Int      @default(0)
+  createdAt   DateTime @default(now())
+  createdById String?
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, id])
+  @@index([companyId, model, memoryGb])
 }
 
 // ---------- Склад: группы, поставщики, документы ----------

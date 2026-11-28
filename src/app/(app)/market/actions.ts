@@ -12,6 +12,8 @@ import { collectSource } from "@/lib/collectors";
 import { parseVkUrl } from "@/lib/collectors/vk";
 import { parseTelegramUrl } from "@/lib/collectors/telegram";
 import { parseAvitoUrl } from "@/lib/collectors/avito";
+import { readTable } from "@/lib/domain/import";
+import { clearOwnPrices, parseOwnPrices, replaceOwnPrices } from "@/lib/market/own-prices";
 
 const t = (ctx: Ctx) => ({ db: ctx.db, companyId: ctx.company.id });
 const actor = (ctx: Ctx) => ({ userId: ctx.user.id, isAdmin: can(ctx.user, "buybackSources") });
@@ -225,4 +227,24 @@ export const saveMarketSettingsAction = safe(async (fd) => {
   await prisma.company.update({ where: { id: ctx.company.id }, data: { marketMargin: margin, bonusFixed, bonusPercent, avitoRegion: region } });
   revalidatePath("/market", "layout");
   return "Настройки рынка сохранены";
+});
+
+/** «Наша оценка»: загрузка прайса из Excel. Новый файл полностью заменяет старый прайс компании. */
+export const uploadOwnPricesAction = safe(async (fd) => {
+  const ctx = await requirePermission("buybackSources");
+  const file = fd.get("file");
+  if (!(file instanceof File) || file.size === 0) throw new Error("Выберите файл Excel");
+  const { rows, errors } = parseOwnPrices(await readTable(file));
+  if (!rows.length) throw new Error(errors.length ? `Ни одна строка не подошла. ${errors.slice(0, 5).join("; ")}` : "В файле нет строк с ценами");
+  await replaceOwnPrices(t(ctx), rows, ctx.user.id);
+  revalidatePath("/market");
+  const warn = errors.length ? ` Пропущено или исправлено: ${errors.length}. ${errors.slice(0, 5).join("; ")}${errors.length > 5 ? "…" : ""}` : "";
+  return `Прайс загружен: ${rows.length} строк. Старый прайс заменён.${warn}`;
+});
+
+export const clearOwnPricesAction = safe(async () => {
+  const ctx = await requirePermission("buybackSources");
+  await clearOwnPrices(t(ctx));
+  revalidatePath("/market");
+  return "Прайс удалён";
 });
