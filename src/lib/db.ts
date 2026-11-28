@@ -42,6 +42,7 @@ export const TENANT_MODELS = new Set<string>([
   "ListingSource",
   "Listing",
   "MarketSnapshot",
+  "MarketOwnPrice",
   "Position",
   "Cashbox",
   "Warehouse",
