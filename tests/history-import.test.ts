@@ -144,5 +144,29 @@ describe("перенос истории из LiveSklad", () => {
     // повтор ничего не меняет
     const again = await importHistory(t, withBoxes, o);
     expect(again).toMatchObject({ cash: 0, skippedCash: 5, relinked: 0, deleted: 0, cashboxes: [] });
+
+    // в LiveSklad в ту же минуту на ту же сумму есть и живая операция, и удалённая: живую не трогаем
+    const twin: HistoryData = {
+      cash: [{ at: "2026-11-05T10:24:00+05:00", amount: -900, method: "Наличными", category: "Оплата за товар поставщику", cashbox: "Касса", supplier: "Население" }],
+      deleted: [{ at: "2026-11-05T10:24:00+05:00", amount: -900, live: 1 }],
+    };
+    const tw = await importHistory(t, twin, o);
+    expect(tw).toMatchObject({ cash: 1, deleted: 0, restored: 0 });
+    const live = await t.db.cashTransaction.findFirstOrThrow({ where: { amount: -90000 } });
+    // а если её уже ошибочно пометили удалённой — вернуть
+    await t.db.cashTransaction.update({ where: { id: live.id }, data: { deletedAt: new Date(), origAmount: -90000, amount: 0 } });
+    const fix = await importHistory(t, twin, o);
+    expect(fix).toMatchObject({ cash: 0, deleted: 0, restored: 1 });
+    expect(await t.db.cashTransaction.findUniqueOrThrow({ where: { id: live.id } })).toMatchObject({ amount: -90000, deletedAt: null });
+  });
+
+  it("клиент без телефона переносится по имени", async () => {
+    const a = await createCompany({ companyName: "В", ownerName: "Кирилл Иванов", email: `k-${uniq()}@test.ru`, password: "password123" });
+    const t = tenant(a.company.id);
+    const o = { locationId: a.location.id, userId: a.owner.id, dryRun: false };
+    const ord = { ...data.orders![0], number: 70, client: { name: "Сахабутдинов Салават", phone: "Адрес" }, payments: [] };
+    const rep = await importHistory(t, { orders: [ord] }, o);
+    expect(rep).toMatchObject({ orders: 1, clients: 1, errors: [] });
+    expect(await t.db.client.findFirstOrThrow({ where: { name: "Сахабутдинов Салават" } })).toMatchObject({ phone: "" });
   });
 });

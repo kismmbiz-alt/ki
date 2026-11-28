@@ -67,7 +67,8 @@ export type HistCash = {
   recipient?: string | null;
 };
 /** операция, удалённая в LiveSklad: в CRM помечается удалённой (сумма обнуляется, исходная сохраняется) */
-export type HistDeleted = { at: string; amount: number };
+/** live — сколько НЕ удалённых операций с той же датой и суммой есть в LiveSklad (их нельзя помечать удалёнными). */
+export type HistDeleted = { at: string; amount: number; live?: number };
 export type HistoryData = { orders?: HistOrder[]; sales?: HistSale[]; cash?: HistCash[]; deleted?: HistDeleted[] };
 export type HistoryReport = {
   orders: number;
@@ -85,6 +86,7 @@ export type HistoryReport = {
   /** у уже перенесённых операций исправлена касса */
   relinked: number;
   deleted: number;
+  restored: number;
   cashboxes: string[];
   errors: string[];
 };
@@ -136,7 +138,7 @@ function check(data: HistoryData) {
 export async function importHistory(t: Tenant, data: HistoryData, o: { locationId: string; userId: string; dryRun: boolean }): Promise<HistoryReport> {
   check(data);
   const { db, companyId } = t;
-  const rep: HistoryReport = { orders: 0, sales: 0, skippedOrders: [], skippedSales: [], clients: 0, products: 0, orderPaid: 0, salesPaid: 0, returns: 0, cash: 0, cashSum: 0, skippedCash: 0, relinked: 0, deleted: 0, cashboxes: [], errors: [] };
+  const rep: HistoryReport = { orders: 0, sales: 0, skippedOrders: [], skippedSales: [], clients: 0, products: 0, orderPaid: 0, salesPaid: 0, returns: 0, cash: 0, cashSum: 0, skippedCash: 0, relinked: 0, deleted: 0, restored: 0, cashboxes: [], errors: [] };
   const users = await db.user.findMany({ select: { id: true, name: true } });
   const userId = userMatcher(users);
   const defaultBox = await defaultCashboxId(db, o.locationId);
@@ -172,8 +174,20 @@ export async function importHistory(t: Tenant, data: HistoryData, o: { locationI
   const clients = new Map((await db.client.findMany({ select: { id: true, phone: true } })).map((c) => [c.phone, c.id]));
 
   async function clientId(name: string | null | undefined, phoneRaw: string | null | undefined, source?: string | null) {
-    const phone = normalizePhone(phoneRaw ?? "");
-    if (phone.length < 8) return null;
+    let phone = normalizePhone(phoneRaw ?? "");
+    if (phone.length < 8) {
+      // в LiveSklad бывают клиенты без телефона: ищем по имени среди таких же, иначе заводим без телефона
+      if (!name?.trim()) return null;
+      phone = "";
+      const key = "noname:" + name.trim().toLowerCase();
+      const have = clients.get(key) ?? (await db.client.findFirst({ where: { phone: "", name: name.trim() }, select: { id: true } }))?.id;
+      if (have) return have;
+      if (o.dryRun) { clients.set(key, "dry"); rep.clients++; return "dry"; }
+      const c = await db.client.create({ data: { companyId, name: name.trim(), phone } });
+      clients.set(key, c.id);
+      rep.clients++;
+      return c.id;
+    }
     const have = clients.get(phone);
     if (have) return have;
     if (o.dryRun) {
@@ -529,14 +543,29 @@ export async function importHistory(t: Tenant, data: HistoryData, o: { locationI
   }
 
   // удалённые в LiveSklad операции: в CRM помечаются удалёнными, как при удалении вручную
+  // Сверяем по числу: в CRM живых операций с этой датой и суммой должно остаться столько же, сколько живых в LiveSklad.
+  const seenDel = new Set<string>();
   for (const d of data.deleted ?? []) {
     const at = date(d.at);
     const amount = kop(d.amount);
     if (!at || !amount) continue;
-    const hit = await db.cashTransaction.findFirst({ where: { createdAt: at, amount, deletedAt: null } });
-    if (!hit) continue;
-    rep.deleted++;
-    if (!o.dryRun) await db.cashTransaction.update({ where: { id: hit.id }, data: { deletedAt: new Date(), origAmount: hit.amount, amount: 0 } });
+    const key = `${at.getTime()}|${amount}`;
+    if (seenDel.has(key)) continue;
+    seenDel.add(key);
+    const live = d.live ?? 0;
+    const alive = await db.cashTransaction.findMany({ where: { createdAt: at, amount, deletedAt: null }, select: { id: true, amount: true }, orderBy: { id: "asc" } });
+    const dead = await db.cashTransaction.findMany({ where: { createdAt: at, origAmount: amount, deletedAt: { not: null } }, select: { id: true }, orderBy: { id: "asc" } });
+    const lsDeleted = (data.deleted ?? []).filter((x) => date(x.at)?.getTime() === at.getTime() && kop(x.amount) === amount).length;
+    // лишние живые — пометить удалёнными (не больше, чем удалено в LiveSklad)
+    for (const x of alive.slice(live, live + lsDeleted)) {
+      rep.deleted++;
+      if (!o.dryRun) await db.cashTransaction.update({ where: { id: x.id }, data: { deletedAt: new Date(), origAmount: x.amount, amount: 0 } });
+    }
+    // не хватает живых — вернуть ошибочно помеченные удалёнными
+    for (const x of dead.slice(0, Math.max(0, live - alive.length))) {
+      rep.restored++;
+      if (!o.dryRun) await db.cashTransaction.update({ where: { id: x.id }, data: { deletedAt: null, amount, origAmount: null } });
+    }
   }
 
   if (!o.dryRun) {
