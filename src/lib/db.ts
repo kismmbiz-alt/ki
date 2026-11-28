@@ -46,6 +46,9 @@ export const TENANT_MODELS = new Set<string>([
   "Cashbox",
   "Warehouse",
   "ActionLog",
+  "IphoneSupplier",
+  "IphonePrice",
+  "TgAccount",
 ]);
 
 const WHERE_OPS = new Set([
