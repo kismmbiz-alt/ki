@@ -15,6 +15,7 @@ export async function SettingsTabs(_props: { admin?: boolean } = {}) {
       ? [
           { href: "/settings/statuses", label: "Статусы" },
           { href: "/settings/prices", label: "Цены" },
+          { href: "/sales/tiles?from=settings", label: "Плитки продажи" },
           { href: "/settings/bonus", label: "Бонусная система" },
           { href: "/settings/prints", label: "Печатные формы" },
           { href: "/settings/catalog", label: "Прайс и источники" },

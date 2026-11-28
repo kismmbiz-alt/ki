@@ -57,10 +57,13 @@ export function SaleCart({
   bonus,
   lookup,
   tiles,
+  tileExtra = [],
   tilesHref,
   maxDiscountPct = null,
 }: {
   tiles?: { priority: (string | null)[]; frequent: ({ id: string; pinned: boolean } | null)[] };
+  /** товары с плиток, которых нет в списке продажи (нет остатка): показываются только на плитках */
+  tileExtra?: P[];
   tilesHref?: string;
   bonus?: { maxPct: number } | null;
   lookup?: (phone: string) => Promise<{ name: string; available: number; visits: number } | null>;
@@ -86,7 +89,7 @@ export function SaleCart({
   const [info, setInfo] = useState<{ name: string; available: number; visits: number } | null | "none">(null);
   const [checking, startCheck] = useTransition();
   const itemsBox = useRef<HTMLDivElement>(null);
-  const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
+  const byId = useMemo(() => new Map([...tileExtra, ...products].map((p) => [p.id, p])), [products, tileExtra]);
   const hasWorks = products.some((p) => p.isService);
   const needle = q.trim().toLowerCase();
   const list = products
@@ -460,7 +463,7 @@ export function SaleCart({
                   if (!p)
                     return (
                       <div key={i} className="flex h-16 items-center justify-center rounded-lg border border-dashed border-slate-200 text-xs text-slate-300">
-                        {t ? "нет в наличии" : "пусто"}
+                        {t ? "товар скрыт или удалён" : "пусто"}
                       </div>
                     );
                   const inCart = rows.find((r) => r.productId === p.id)?.qty ?? 0;
@@ -476,7 +479,7 @@ export function SaleCart({
                       <span className="line-clamp-2 text-xs leading-tight font-medium text-slate-800">{p.name}</span>
                       <span className="flex items-end justify-between gap-1">
                         <b className="text-sm text-slate-900">{fmt(priceFor(p) / 100)}</b>
-                        <span className="text-[11px] text-slate-500">{p.isService ? "услуга" : `${p.qty} шт.`}</span>
+                        <span className={`text-[11px] ${can(p) ? "text-slate-500" : "font-medium text-red-600"}`}>{p.isService ? "услуга" : p.qty > 0 ? `${p.qty} шт.` : p.other > 0 ? `на др. складе ${p.other}` : "нет в наличии"}</span>
                       </span>
                       {inCart > 0 && <span className="absolute -top-2 -right-2 flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-600 px-1 text-[11px] font-bold text-white">{inCart}</span>}
                     </button>
