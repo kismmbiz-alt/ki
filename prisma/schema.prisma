@@ -93,6 +93,7 @@ model Company {
   bonusFixed            Int            @default(0) // бонус сотруднику за каждый выкуп, коп.
   bonusPercent          Int            @default(0) // бонус в % от прибыли после продажи выкупленного
   avitoRegion           String         @default("rossiya") // регион Авито для оценки: часть ссылки avito.ru/<регион>
+  iphoneConfig          Json? // «Новые iPhone»: наценка, расходы, плюшки (src/lib/iphones/config.ts)
   // реквизиты (подставляются в печатные формы)
   email                 String?
   inn                   String?
@@ -177,6 +178,9 @@ model Company {
   cashTxLogs     CashTxLog[]
   saleTiles      SaleTile[]
   bonusTxs       BonusTx[]
+  iphoneSuppliers IphoneSupplier[]
+  iphonePrices    IphonePrice[]
+  tgAccount       TgAccount?
 }
 
 model Location {
@@ -1148,4 +1152,70 @@ model ConsentLog {
 
   @@index([companyId])
   @@index([userId])
+}
+
+// ---------- Новые iPhone: прайсы поставщиков ----------
+
+/** Поставщик новых iPhone. Название и ссылку видит только руководитель, менеджеры — только псевдоним. */
+model IphoneSupplier {
+  id            String    @id @default(cuid())
+  companyId     String
+  alias         String // «Поставщик 1» — так его видят менеджеры
+  name          String    @default("") // настоящее название, только для руководителя
+  url           String    @default("") // ссылка на Telegram-канал; пусто — прайс вставляют вручную
+  postIds       Int[] // номера постов канала, где лежит прайс iPhone (находятся сами)
+  extraCost     Int       @default(0) // доп. расход на 1 телефон именно у этого поставщика (доставка), коп.
+  isActive      Boolean   @default(true)
+  sort          Int       @default(0)
+  lastCheckedAt DateTime?
+  lastError     String?
+  lastUpdatedAt DateTime? // когда прайс последний раз загрузился
+  lastFound     Int       @default(0)
+  lastSkipped   String    @default("") // строки с ценой, которые не разобрали (для проверки руководителем)
+  lastHash      String    @default("")
+  createdAt     DateTime  @default(now())
+
+  company Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  prices  IphonePrice[]
+
+  @@unique([companyId, id])
+  @@index([companyId])
+}
+
+/** Одна строка прайса поставщика: модель, память, цвет и закупочная цена. */
+model IphonePrice {
+  id         String   @id @default(cuid())
+  companyId  String
+  supplierId String
+  model      String // iPhone 17 Pro Max
+  memory     String // 256 ГБ
+  color      String
+  region     String   @default("") // US, IN, EU… и eSIM/SIM
+  cost       Int // цена поставщика, коп.
+  sortKey    Int      @default(0)
+  createdAt  DateTime @default(now())
+
+  company  Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  supplier IphoneSupplier @relation(fields: [companyId, supplierId], references: [companyId, id], onDelete: Cascade)
+
+  @@unique([companyId, id])
+  @@index([companyId, supplierId])
+}
+
+/** Аккаунт Telegram компании для чтения закрытых постов поставщиков. Ключи и сессия хранятся зашифрованными. */
+model TgAccount {
+  id        String   @id @default(cuid())
+  companyId String   @unique
+  apiId     Int
+  apiHash   String // зашифровано (src/lib/crypto.ts)
+  phone     String   @default("")
+  session   String   @default("") // зашифрованная сессия; пусто — вход не завершён
+  codeHash  String   @default("") // временно, пока ждём код из Telegram
+  status    String   @default("NEW") // NEW, CODE, PASSWORD, READY, ERROR
+  userName  String   @default("")
+  lastError String?
+  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 }

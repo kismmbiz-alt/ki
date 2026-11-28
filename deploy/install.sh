@@ -51,6 +51,7 @@ if [ ! -f "$ENV_FILE" ]; then
   cat > "$ENV_FILE" <<EOF
 DATABASE_URL="postgresql://crm:$DB_PASS@localhost:5432/crm"
 REGISTRATION_CODE="$INVITE"
+APP_SECRET="$(openssl rand -hex 32)"
 EOF
   chown "$APP_USER": "$ENV_FILE" && chmod 600 "$ENV_FILE"
 fi

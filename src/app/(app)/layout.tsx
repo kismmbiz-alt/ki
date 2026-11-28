@@ -10,6 +10,7 @@ import {
   Settings,
   ShieldCheck,
   ShoppingCart,
+  Smartphone,
   Sun,
   Gift,
   Wallet,
@@ -86,6 +87,20 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         { href: "/market/sources", label: "Источники", show: has("buybackSources") },
         { href: "/market/settings", label: "Настройки", show: has("buybackSources") },
       ]),
+    },
+    {
+      href: "/iphones",
+      label: "Новые iPhone",
+      icon: <Smartphone {...I} />,
+      show: has("iphones") || has("iphonesAdmin"),
+      children: has("iphonesAdmin")
+        ? [
+            { href: "/iphones", label: "Прайс", exact: true },
+            { href: "/iphones/settings", label: "Наценка и плюшки" },
+            { href: "/iphones/suppliers", label: "Поставщики" },
+            { href: "/iphones/telegram", label: "Telegram" },
+          ]
+        : undefined,
     },
     {
       href: has("cash") ? "/cash" : has("journal") ? "/cash/journal" : "/cash/salary",
