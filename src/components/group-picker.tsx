@@ -5,7 +5,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, ChevronRight, Trash2, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Trash2, X } from "lucide-react";
 import { inputCls } from "./ui";
 import { deleteGroup, saveGroup } from "@/app/(app)/stock/group-actions";
 
@@ -214,7 +214,7 @@ export function GroupPicker({
               <div key={g.id} className={`flex items-center ${cur === g.id ? "bg-blue-600 text-white" : "text-slate-800 hover:bg-slate-100"}`} style={{ paddingLeft: 4 + depth * 16 }}>
                 {hasKids ? (
                   <button type="button" onClick={() => toggle(g.id)} className="shrink-0 rounded p-1 opacity-70 hover:opacity-100" aria-label={isOpen ? "Свернуть" : "Раскрыть"}>
-                    {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                    {isOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
                   </button>
                 ) : (
                   <span className="w-[21px] shrink-0" />

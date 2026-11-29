@@ -2,15 +2,14 @@
 
 // Дерево групп слева на складе как в LiveSklad: поиск по группам, стрелки раскрытия (не меняют выбор),
 // клик по названию — показать товары группы и подгрупп, меню ⋮: «Добавить подгруппу», «Скопировать путь», «Настройки группы»,
-// внизу «+ Новая группа». Счётчики считаются по текущему фильтру (в наличии / все …), пустые не показываются.
+// внизу «+ Новая группа». Стрелка ˅ — есть подгруппы (свёрнуто), ˄ — раскрыто; повторный клик по выбранной группе сворачивает её. Счётчики считаются по текущему фильтру (в наличии / все …), пустые не показываются.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronDown, ChevronRight, MoreVertical, Search, X } from "lucide-react";
+import { ChevronDown, ChevronUp, MoreVertical, Search, X } from "lucide-react";
 import { GroupDialog, Highlight, pathOf, salaryLabel, searchVisible, type PickerGroup } from "./group-picker";
 
 type TG = PickerGroup & { n: number };
-const KEY = "crm.groups.open";
 
 export function GroupTree({
   groups,
@@ -38,25 +37,16 @@ export function GroupTree({
   const [toast, setToast] = useState("");
   const menuRef = useRef<HTMLDivElement>(null);
 
+  // как в LiveSklad: после загрузки раскрыт только путь до выбранной группы
   useEffect(() => {
-    let saved: string[] = [];
-    try {
-      saved = JSON.parse(localStorage.getItem(KEY) ?? "[]");
-    } catch {}
-    setOpen(new Set([...saved, ...pathOf(groups, selected).map((g) => g.id)]));
+    setOpen((s) => new Set([...s, ...pathOf(groups, selected).map((g) => g.id)]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected]);
-  const store = (s: Set<string>) => {
-    try {
-      localStorage.setItem(KEY, JSON.stringify([...s]));
-    } catch {}
-  };
   const toggle = (id: string) =>
     setOpen((s) => {
       const n = new Set(s);
       if (n.has(id)) n.delete(id);
       else n.add(id);
-      store(n);
       return n;
     });
 
@@ -74,11 +64,12 @@ export function GroupTree({
     return u.pathname + (u.search || "");
   };
   const go = (g: string | null) => {
+    // повторный клик по выбранной группе сворачивает / раскрывает её подгруппы, как в LiveSklad
+    if (g && g === selected) return toggle(g);
     if (g) {
       const n = new Set(open);
       n.add(g);
       setOpen(n);
-      store(n);
     }
     router.push(href(g));
   };
@@ -147,7 +138,7 @@ export function GroupTree({
           <div key={g.id} className={`${line(selected === g.id)} relative`} style={{ paddingLeft: depth * 14 }}>
             {hasKids ? (
               <button type="button" onClick={() => toggle(g.id)} className="shrink-0 rounded p-1 text-slate-400 hover:text-slate-700" aria-label={isOpen ? "Свернуть" : "Раскрыть"}>
-                {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                {isOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
               </button>
             ) : (
               <span className="w-[21px] shrink-0" />
@@ -205,7 +196,6 @@ export function GroupTree({
               const n = new Set(open);
               n.add(g.parentId);
               setOpen(n);
-              store(n);
             }
             router.refresh();
           }}
