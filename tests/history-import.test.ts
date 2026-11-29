@@ -4,6 +4,8 @@ import { tenant } from "@/lib/db";
 import { createCompany } from "@/lib/domain/company";
 import { orderTotals } from "@/lib/domain/orders";
 import { importHistory, type HistoryData } from "@/lib/domain/history-import";
+import { createSale } from "@/lib/domain/sales";
+import { receiveStock } from "@/lib/domain/stock";
 
 const uniq = () => Math.random().toString(36).slice(2, 8);
 
@@ -99,5 +101,118 @@ describe("перенос истории из LiveSklad", () => {
     expect(c).toBe(1);
     const company = await t.db.company.findUniqueOrThrow({ where: { id: a.company.id } });
     expect(company).toMatchObject({ orderSeq: 188, saleSeq: 2061 });
+  });
+
+  it("кассы LiveSklad: новые операции в своих кассах, старые разносятся, переводы связываются, удалённые помечаются", async () => {
+    const a = await createCompany({ companyName: "Б", ownerName: "Кирилл Иванов", email: `k-${uniq()}@test.ru`, password: "password123" });
+    const t = tenant(a.company.id);
+    const o = { locationId: a.location.id, userId: a.owner.id, dryRun: false };
+    // сначала перенос без касс, как в октябре
+    await importHistory(t, data, o);
+    const withBoxes: HistoryData = {
+      orders: data.orders!.map((x) => ({ ...x, payments: x.payments.map((p) => ({ ...p, cashbox: "Ремонт" })) })),
+      sales: data.sales!.map((x) => ({ ...x, cashbox: "Б/У Техника" })),
+      cash: [
+        { ...data.cash![0], cashbox: "Касса" },
+        { ...data.cash![1], cashbox: "Инвест", transferKey: "t1" },
+        { at: "2026-10-21T18:19:00+05:00", amount: -60000, method: "Наличными", category: "Перемещение денег из кассы", cashbox: "Касса", transferKey: "t1" },
+        { at: "2026-09-30T23:59:00+05:00", amount: 1721.15, method: "Наличными", category: "Начальный остаток", cashbox: "Касса" },
+        { at: "2026-11-20T15:00:00+05:00", amount: -104.77, method: "Наличными", category: "Оплата за товар поставщику", cashbox: "Касса", supplier: "Мой склад УФА" },
+      ],
+      deleted: [{ at: "2026-10-31T23:59:00+05:00", amount: -5000 }],
+    };
+    const dry = await importHistory(t, withBoxes, { ...o, dryRun: true });
+    expect(dry).toMatchObject({ cash: 3, skippedCash: 2, deleted: 1, relinked: 0 });
+    expect(dry.cashboxes.sort()).toEqual(["Инвест", "Касса", "Ремонт", "Б/У Техника"].sort());
+    expect(await t.db.cashbox.count()).toBe(1);
+
+    const rep = await importHistory(t, withBoxes, o);
+    expect(rep).toMatchObject({ orders: 0, sales: 0, cash: 3, skippedCash: 2, deleted: 1, errors: [] });
+    expect(rep.relinked).toBe(6); // оплата заказа, две продажи, возврат, расход, перемещение
+    const boxes = new Map((await t.db.cashbox.findMany()).map((b) => [b.name, b.id]));
+    const order = await t.db.order.findFirstOrThrow({ include: { payments: true } });
+    expect(order.payments[0].cashboxId).toBe(boxes.get("Ремонт"));
+    const ret = await t.db.sale.findFirstOrThrow({ where: { isReturn: true }, include: { transactions: true } });
+    expect(ret.transactions[0].cashboxId).toBe(boxes.get("Б/У Техника"));
+    const tr = await t.db.cashTransaction.findMany({ where: { transferId: { not: null } } });
+    expect(tr).toHaveLength(2);
+    expect(new Set(tr.map((x) => x.transferId)).size).toBe(1);
+    const sup = await t.db.cashTransaction.findFirstOrThrow({ where: { category: "Оплата за товар поставщику" }, include: { } });
+    expect(sup.supplierId).toBeTruthy();
+    const del = await t.db.cashTransaction.findFirstOrThrow({ where: { category: "Выплата заработной платы" } });
+    expect(del).toMatchObject({ amount: 0, origAmount: -500000 });
+    expect(del.deletedAt).toBeTruthy();
+
+    // повтор ничего не меняет
+    const again = await importHistory(t, withBoxes, o);
+    expect(again).toMatchObject({ cash: 0, skippedCash: 5, relinked: 0, deleted: 0, cashboxes: [] });
+
+    // в LiveSklad в ту же минуту на ту же сумму есть и живая операция, и удалённая: живую не трогаем
+    const twin: HistoryData = {
+      cash: [{ at: "2026-11-05T10:24:00+05:00", amount: -900, method: "Наличными", category: "Оплата за товар поставщику", cashbox: "Касса", supplier: "Население" }],
+      deleted: [{ at: "2026-11-05T10:24:00+05:00", amount: -900, live: 1 }],
+    };
+    const tw = await importHistory(t, twin, o);
+    expect(tw).toMatchObject({ cash: 1, deleted: 0, restored: 0 });
+    const live = await t.db.cashTransaction.findFirstOrThrow({ where: { amount: -90000 } });
+    // а если её уже ошибочно пометили удалённой — вернуть
+    await t.db.cashTransaction.update({ where: { id: live.id }, data: { deletedAt: new Date(), origAmount: -90000, amount: 0 } });
+    const fix = await importHistory(t, twin, o);
+    expect(fix).toMatchObject({ cash: 0, deleted: 0, restored: 1 });
+    expect(await t.db.cashTransaction.findUniqueOrThrow({ where: { id: live.id } })).toMatchObject({ amount: -90000, deletedAt: null });
+  });
+
+  it("повторный перенос: новые оплаты старых заказов, дата и касса возврата, лишняя «голая» строка", async () => {
+    const a = await createCompany({ companyName: "Г", ownerName: "Кирилл Иванов", email: `k-${uniq()}@test.ru`, password: "password123" });
+    const t = tenant(a.company.id);
+    const o = { locationId: a.location.id, userId: a.owner.id, dryRun: false };
+    await importHistory(t, data, o);
+    // в октябре оплату заказа перенесли ещё и отдельной строкой без привязки к заказу
+    await importHistory(t, { cash: [{ at: "2026-10-07T16:27:00+05:00", amount: 3500, method: "Наличными", category: "Оплата заказа", comment: "Документ A188" }] }, o);
+    const again: HistoryData = {
+      orders: [{ ...data.orders![0], payments: [...data.orders![0].payments.map((p) => ({ ...p, cashbox: "Ремонт" })), { at: "2026-11-01T14:05:00+05:00", amount: 5000, method: "Безналом", cashbox: "Ремонт" }] }],
+      sales: [{ ...data.sales![1], cashbox: "Б/У Техника", returned: { ...data.sales![1].returned!, at: "2026-10-25T16:40:00+05:00", cashbox: "Касса" } }],
+      deleted: [{ at: "2026-10-07T16:27:00+05:00", amount: 3500, live: 1 }],
+    };
+    const rep = await importHistory(t, again, o);
+    expect(rep).toMatchObject({ addedPayments: 1, deleted: 1, errors: [] });
+    const order = await t.db.order.findFirstOrThrow({ include: { payments: true } });
+    expect(order.payments.filter((x) => !x.deletedAt).map((x) => x.amount).sort()).toEqual([350000, 500000]);
+    const bare = await t.db.cashTransaction.findFirstOrThrow({ where: { comment: "Документ A188" } });
+    expect(bare.deletedAt).toBeTruthy();
+    const ret = await t.db.sale.findFirstOrThrow({ where: { isReturn: true }, include: { transactions: { include: { cashbox: true } } } });
+    expect(ret.transactions[0].createdAt.toISOString()).toBe(new Date("2026-10-25T16:40:00+05:00").toISOString());
+    expect(ret.transactions[0].cashbox.name).toBe("Касса");
+    const twice = await importHistory(t, again, o);
+    expect(twice).toMatchObject({ addedPayments: 0, deleted: 0, relinked: 0 });
+  });
+
+  it("проверочная продажа из CRM уступает номер чеку LiveSklad", async () => {
+    const a = await createCompany({ companyName: "Д", ownerName: "Кирилл Иванов", email: `k-${uniq()}@test.ru`, password: "password123" });
+    const t = tenant(a.company.id);
+    const o = { locationId: a.location.id, userId: a.owner.id, dryRun: false };
+    await importHistory(t, { sales: [data.sales![0]] }, o); // №2061, следующий номер в CRM — 2062
+    const p = await t.db.product.create({ data: { companyId: a.company.id, name: "Стекло", price: 2000 } });
+    await receiveStock(t, { productId: p.id, locationId: a.location.id, qty: 5, cost: 1000, userId: a.owner.id });
+    const test = await createSale(t, { locationId: a.location.id, userId: a.owner.id, method: "CARD", items: [{ productId: p.id, qty: 1 }] });
+    const ls = { number: test.number, createdAt: "2026-11-01T11:23:00+05:00", items: [{ name: "Чехол", qty: 1, price: 490 }], payments: [{ amount: 490, method: "Наличными" }] };
+    const dry = await importHistory(t, { sales: [ls], dropSales: [test.number] }, { ...o, dryRun: true });
+    expect(dry).toMatchObject({ droppedSales: 1, sales: 1 });
+    const rep = await importHistory(t, { sales: [ls], dropSales: [test.number, 2061] }, o);
+    expect(rep).toMatchObject({ droppedSales: 1, sales: 1 });
+    expect(rep.errors).toEqual(["Продажа №2061: не проверочная, не удаляю"]);
+    const sale = await t.db.sale.findFirstOrThrow({ where: { number: test.number }, include: { transactions: true } });
+    expect(sale.transactions.map((x) => x.amount)).toEqual([49000]);
+    expect((await t.db.stock.findFirstOrThrow({ where: { productId: p.id } })).qty).toBe(5);
+  });
+
+  it("клиент без телефона переносится по имени", async () => {
+    const a = await createCompany({ companyName: "В", ownerName: "Кирилл Иванов", email: `k-${uniq()}@test.ru`, password: "password123" });
+    const t = tenant(a.company.id);
+    const o = { locationId: a.location.id, userId: a.owner.id, dryRun: false };
+    const ord = { ...data.orders![0], number: 70, client: { name: "Сахабутдинов Салават", phone: "" }, payments: [] };
+    const rep = await importHistory(t, { orders: [ord] }, o);
+    expect(rep).toMatchObject({ orders: 1, clients: 1, errors: [] });
+    expect(await t.db.client.findFirstOrThrow({ where: { name: "Сахабутдинов Салават" } })).toMatchObject({ phone: "" });
   });
 });

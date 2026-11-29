@@ -53,7 +53,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
 
   const [statuses, staff, services, works, products, sources, dicts] = await Promise.all([
     db.orderStatus.findMany({ orderBy: { sort: "asc" } }),
-    db.user.findMany({ where: { isActive: true }, orderBy: { name: "asc" } }),
+    db.user.findMany({ where: { isActive: true, role: { not: "PARTNER" } }, orderBy: { name: "asc" } }),
     db.service.findMany({ where: { isActive: true }, orderBy: { name: "asc" } }),
     db.product.findMany({ where: { isActive: true, isService: true }, orderBy: { name: "asc" }, select: { id: true, name: true, price: true, repairPrice: true } }),
     db.product.findMany({

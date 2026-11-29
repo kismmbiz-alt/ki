@@ -18,6 +18,17 @@ enum Role {
   ADMIN
   MANAGER
   MASTER
+  PARTNER // приглашённый перекуп: видит только «Рынок» и свои выкупы
+}
+
+// Статус заявки мастерской на подключение к платформе.
+enum ApprovalStatus {
+  PENDING // новая заявка
+  TALKING // идёт разговор
+  AWAITING_PAYMENT // ждём оплату
+  PAID // оплачено — доступ открыт
+  APPROVED // одобрена — доступ открыт
+  REJECTED // отказ
 }
 
 enum StatusKind {
@@ -70,19 +81,20 @@ enum StockDocType {
 }
 
 model Company {
-  id                    String    @id @default(cuid())
+  id                    String         @id @default(cuid())
   name                  String
   phone                 String?
   address               String?
   receiptTerms          String? // текст условий в квитанции
-  warrantyDays          Int       @default(30)
-  orderSeq              Int       @default(0)
-  saleSeq               Int       @default(0)
-  docSeq                Int       @default(0)
-  marketMargin          Int       @default(500000) // сколько хотим заработать на выкупе, коп.
-  bonusFixed            Int       @default(0) // бонус сотруднику за каждый выкуп, коп.
-  bonusPercent          Int       @default(0) // бонус в % от прибыли после продажи выкупленного
-  avitoRegion           String    @default("rossiya") // регион Авито для оценки: часть ссылки avito.ru/<регион>
+  warrantyDays          Int            @default(30)
+  orderSeq              Int            @default(0)
+  saleSeq               Int            @default(0)
+  docSeq                Int            @default(0)
+  marketMargin          Int            @default(500000) // сколько хотим заработать на выкупе, коп.
+  bonusFixed            Int            @default(0) // бонус сотруднику за каждый выкуп, коп.
+  bonusPercent          Int            @default(0) // бонус в % от прибыли после продажи выкупленного
+  avitoRegion           String         @default("rossiya") // регион Авито для оценки: часть ссылки avito.ru/<регион>
+  iphoneConfig          Json? // «Новые iPhone»: наценка, расходы, плюшки (src/lib/iphones/config.ts)
   // реквизиты (подставляются в печатные формы)
   email                 String?
   inn                   String?
@@ -98,71 +110,80 @@ model Company {
   corrAccount           String?
   account               String?
   companyNote           String? // доп. информация для бланков
-  currency              String    @default("RUB")
+  currency              String         @default("RUB")
   // цены
-  salePriceKey          String    @default("retail") // какая цена ставится в продаже
-  orderPriceKey         String    @default("repair") // какая цена ставится в заказе
-  hideMinPrice          Boolean   @default(false)
+  salePriceKey          String         @default("retail") // какая цена ставится в продаже
+  orderPriceKey         String         @default("repair") // какая цена ставится в заказе
+  hideMinPrice          Boolean        @default(false)
   // статусы
-  statusChains          Boolean   @default(false) // переходы только по цепочке
-  barcodeSeq            Int       @default(0)
+  statusChains          Boolean        @default(false) // переходы только по цепочке
+  barcodeSeq            Int            @default(0)
   // бонусная система: проценты в сотых долях (300 = 3%), суммы в копейках (1 балл = 1 ₽)
-  salaryPeriodType      String    @default("MONTH") // MONTH или WEEK — расчётный период зарплаты
-  salaryPeriodCount     Int       @default(1)
+  salaryPeriodType      String         @default("MONTH") // MONTH или WEEK — расчётный период зарплаты
+  salaryPeriodCount     Int            @default(1)
   salaryPeriodStart     DateTime? // начало первого периода
-  bonusEnabled          Boolean   @default(false)
-  bonusSalePct          Int       @default(300) // начисление с продаж
-  bonusOrderPct         Int       @default(300) // начисление с выданных заказов
-  bonusMinCheck         Int       @default(0) // минимальный чек для начисления
-  bonusMaxPayPct        Int       @default(3000) // сколько процентов чека можно оплатить баллами
-  bonusDelayDays        Int       @default(0) // баллы становятся доступны через N дней
-  bonusExpireDays       Int       @default(0) // баллы сгорают через N дней, 0 — не сгорают
-  bonusWelcome          Int       @default(0) // приветственные баллы при регистрации
-  bonusAccrueOnBonusPay Boolean   @default(false) // начислять ли на часть, оплаченную баллами
+  bonusEnabled          Boolean        @default(false)
+  bonusSalePct          Int            @default(300) // начисление с продаж
+  bonusOrderPct         Int            @default(300) // начисление с выданных заказов
+  bonusMinCheck         Int            @default(0) // минимальный чек для начисления
+  bonusMaxPayPct        Int            @default(3000) // сколько процентов чека можно оплатить баллами
+  bonusDelayDays        Int            @default(0) // баллы становятся доступны через N дней
+  bonusExpireDays       Int            @default(0) // баллы сгорают через N дней, 0 — не сгорают
+  bonusWelcome          Int            @default(0) // приветственные баллы при регистрации
+  bonusAccrueOnBonusPay Boolean        @default(false) // начислять ли на часть, оплаченную баллами
   // платформа: доступ поддержки и приостановка
   supportUntil          DateTime? // до какого времени поддержка может войти в CRM
-  supportWrite          Boolean   @default(false) // поддержке разрешено вносить изменения
+  supportWrite          Boolean        @default(false) // поддержке разрешено вносить изменения
   blockedAt             DateTime? // доступ приостановлен владельцем платформы
-  createdAt             DateTime  @default(now())
+  // заявка партнёра: доступ к CRM только после одобрения или оплаты
+  approval              ApprovalStatus @default(APPROVED)
+  approvalNote          String? // заметки владельца платформы по заявке
+  approvalAt            DateTime? // когда менялся статус
+  createdAt             DateTime       @default(now())
 
-  locations      Location[]
-  users          User[]
-  clients        Client[]
-  statuses       OrderStatus[]
-  orders         Order[]
-  orderItems     OrderItem[]
-  orderEvents    OrderEvent[]
-  services       Service[]
-  products       Product[]
-  stocks         Stock[]
-  stockMoves     StockMove[]
-  transactions   CashTransaction[]
-  sales          Sale[]
-  saleItems      SaleItem[]
-  adSources      AdSource[]
-  dictItems      DictItem[]
-  orderFiles     OrderFile[]
-  listingSources ListingSource[]
-  productGroups  ProductGroup[]
-  suppliers      Supplier[]
-  stockDocs      StockDoc[]
-  stockDocItems  StockDocItem[]
-  cashShifts     CashShift[]
-  listings       Listing[]
-  positions      Position[]
-  warehouses     Warehouse[]
-  cashboxes      Cashbox[]
-  actionLogs     ActionLog[]
-  marketPrices   MarketSnapshot[]
-  priceTypes     PriceType[]
-  supportLogs    SupportLog[]
-  productPrices  ProductPrice[]
-  printTemplates PrintTemplate[]
-  salaryRules    SalaryRule[]
-  salaryEntries  SalaryEntry[]
-  cashTxLogs     CashTxLog[]
-  saleTiles      SaleTile[]
-  bonusTxs       BonusTx[]
+  locations       Location[]
+  users           User[]
+  clients         Client[]
+  statuses        OrderStatus[]
+  orders          Order[]
+  orderItems      OrderItem[]
+  orderEvents     OrderEvent[]
+  services        Service[]
+  products        Product[]
+  stocks          Stock[]
+  stockMoves      StockMove[]
+  transactions    CashTransaction[]
+  sales           Sale[]
+  saleItems       SaleItem[]
+  adSources       AdSource[]
+  dictItems       DictItem[]
+  orderFiles      OrderFile[]
+  listingSources  ListingSource[]
+  productGroups   ProductGroup[]
+  suppliers       Supplier[]
+  stockDocs       StockDoc[]
+  stockDocItems   StockDocItem[]
+  cashShifts      CashShift[]
+  listings        Listing[]
+  buybackPayouts  BuybackPayout[]
+  positions       Position[]
+  warehouses      Warehouse[]
+  cashboxes       Cashbox[]
+  actionLogs      ActionLog[]
+  marketPrices    MarketSnapshot[]
+  ownPrices       MarketOwnPrice[]
+  priceTypes      PriceType[]
+  supportLogs     SupportLog[]
+  productPrices   ProductPrice[]
+  printTemplates  PrintTemplate[]
+  salaryRules     SalaryRule[]
+  salaryEntries   SalaryEntry[]
+  cashTxLogs      CashTxLog[]
+  saleTiles       SaleTile[]
+  bonusTxs        BonusTx[]
+  iphoneSuppliers IphoneSupplier[]
+  iphonePrices    IphonePrice[]
+  tgAccount       TgAccount?
 }
 
 model Location {
@@ -235,6 +256,7 @@ model User {
   stockMoves      StockMove[]
   sales           Sale[]
   listingsTaken   Listing[]         @relation("ListingAssignee")
+  buybackPayouts  BuybackPayout[]
   actionLogs      ActionLog[]
   salaryRules     SalaryRule[]
   salaryEntries   SalaryEntry[]
@@ -427,27 +449,29 @@ model Service {
 }
 
 model Product {
-  id           String   @id @default(cuid())
-  companyId    String
-  name         String
-  sku          String?
-  barcode      String?
-  price        Int // розничная цена (продажа), коп.
-  repairPrice  Int? // ремонтная цена (в заказ), коп.
-  minPrice     Int? // минимальная цена, ниже которой продавать нельзя, коп.
-  cost         Int      @default(0) // средняя закупочная, коп.
-  minQty       Int      @default(0)
-  article      String? // артикул производителя
-  unit         String   @default("шт")
-  warrantyDays Int? // гарантия, дней
-  country      String?
-  description  String? // характеристики: память, цвет, состояние…
-  isSerial     Boolean  @default(false) // серийный товар (IMEI / S/N)
-  isService    Boolean  @default(false) // работа/услуга: без остатков, всегда доступна к продаже
-  groupId      String?
-  supplierId   String?
-  isActive     Boolean  @default(true)
-  createdAt    DateTime @default(now())
+  id            String   @id @default(cuid())
+  companyId     String
+  name          String
+  sku           String?
+  barcode       String?
+  price         Int // розничная цена (продажа), коп.
+  repairPrice   Int? // ремонтная цена (в заказ), коп.
+  minPrice      Int? // минимальная цена, ниже которой продавать нельзя, коп.
+  cost          Int      @default(0) // средняя закупочная, коп.
+  minQty        Int      @default(0)
+  article       String? // артикул производителя
+  unit          String   @default("шт")
+  warrantyDays  Int? // гарантия, дней
+  country       String?
+  description   String? // характеристики: память, цвет, состояние…
+  isSerial      Boolean  @default(false) // серийный товар (IMEI / S/N)
+  isService     Boolean  @default(false) // работа/услуга: без остатков, всегда доступна к продаже
+  salaryPercent Int? // зарплата за товар, сотые доли процента; пусто — из группы или карточки сотрудника
+  salaryFixed   Int? // зарплата за единицу, коп.
+  groupId       String?
+  supplierId    String?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
 
   company    Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
   group      ProductGroup?  @relation(fields: [companyId, groupId], references: [companyId, id])
@@ -682,6 +706,8 @@ model Listing {
   color        String?
   parsedAt     DateTime?
   bonus        Int           @default(0) // фиксированный бонус, начисленный при выкупе, коп.
+  acceptedAt   DateTime? // когда технику приняли в магазин; у выкупа перекупа до приёмки — пусто
+  acceptedById String? // кто из магазина принял
   createdAt    DateTime      @default(now())
 
   company  Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
@@ -714,14 +740,39 @@ model MarketSnapshot {
   @@index([companyId, day])
 }
 
+/**
+ * «Наша оценка»: прайс выкупа, который администратор загружает из Excel. Новая загрузка заменяет весь прайс компании.
+ */
+model MarketOwnPrice {
+  id          String   @id @default(cuid())
+  companyId   String
+  model       String // iPhone 13 Pro — как в списке моделей «Рынка»
+  memoryGb    Int
+  condition   String   @default("") // NEW/EXCELLENT/GOOD/FAIR/REPAIR; пусто — для любого состояния
+  buyPrice    Int? // рекомендуемая цена выкупа, коп.
+  marketPrice Int? // рыночная стоимость по нашему мнению, коп.
+  note        String   @default("")
+  sortKey     Int      @default(0)
+  createdAt   DateTime @default(now())
+  createdById String?
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, id])
+  @@index([companyId, model, memoryGb])
+}
+
 // ---------- Склад: группы, поставщики, документы ----------
 
 model ProductGroup {
-  id        String  @id @default(cuid())
-  companyId String
-  name      String
-  parentId  String?
-  sort      Int     @default(0)
+  id            String  @id @default(cuid())
+  companyId     String
+  name          String
+  parentId      String?
+  sort          Int     @default(0)
+  // Зарплата по группе (как в LiveSklad): важнее правил в карточке сотрудника.
+  salaryPercent Int? // сотые доли процента: 200 = 2%
+  salaryFixed   Int? // фикс за единицу товара, коп.
 
   company  Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
   parent   ProductGroup?  @relation("GroupTree", fields: [companyId, parentId], references: [companyId, id])
@@ -1119,4 +1170,109 @@ model BonusTx {
   client  Client  @relation(fields: [companyId, clientId], references: [companyId, id], onDelete: Cascade)
 
   @@index([companyId, clientId, createdAt])
+}
+
+// Согласие с документами площадки при регистрации: кто, когда, какая версия, с какого адреса.
+model ConsentLog {
+  id        String   @id @default(cuid())
+  userId    String
+  companyId String
+  version   String // версия документов
+  docs      String[] // какие документы приняты
+  ip        String?
+  userAgent String?
+  at        DateTime @default(now())
+
+  @@index([companyId])
+  @@index([userId])
+}
+
+// ---------- Новые iPhone: прайсы поставщиков ----------
+
+/**
+ * Поставщик новых iPhone. Название и ссылку видит только руководитель, менеджеры — только псевдоним.
+ */
+model IphoneSupplier {
+  id            String    @id @default(cuid())
+  companyId     String
+  alias         String // «Поставщик 1» — так его видят менеджеры
+  name          String    @default("") // настоящее название, только для руководителя
+  url           String    @default("") // ссылка на Telegram-канал; пусто — прайс вставляют вручную
+  postIds       Int[] // номера постов канала, где лежит прайс iPhone (находятся сами)
+  extraCost     Int       @default(0) // доп. расход на 1 телефон именно у этого поставщика (доставка), коп.
+  isActive      Boolean   @default(true)
+  sort          Int       @default(0)
+  lastCheckedAt DateTime?
+  lastError     String?
+  lastUpdatedAt DateTime? // когда прайс последний раз загрузился
+  lastFound     Int       @default(0)
+  lastSkipped   String    @default("") // строки с ценой, которые не разобрали (для проверки руководителем)
+  lastHash      String    @default("")
+  createdAt     DateTime  @default(now())
+
+  company Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  prices  IphonePrice[]
+
+  @@unique([companyId, id])
+  @@index([companyId])
+}
+
+/**
+ * Одна строка прайса поставщика: модель, память, цвет и закупочная цена.
+ */
+model IphonePrice {
+  id         String   @id @default(cuid())
+  companyId  String
+  supplierId String
+  model      String // iPhone 17 Pro Max
+  memory     String // 256 ГБ
+  color      String
+  region     String   @default("") // US, IN, EU… и eSIM/SIM
+  note       String   @default("") // актив, ASIS, CPO, обменка… — не новый телефон
+  cost       Int // цена поставщика, коп.
+  sortKey    Int      @default(0)
+  createdAt  DateTime @default(now())
+
+  company  Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  supplier IphoneSupplier @relation(fields: [companyId, supplierId], references: [companyId, id], onDelete: Cascade)
+
+  @@unique([companyId, id])
+  @@index([companyId, supplierId])
+}
+
+/**
+ * Аккаунт Telegram компании для чтения закрытых постов поставщиков. Ключи и сессия хранятся зашифрованными.
+ */
+model TgAccount {
+  id        String   @id @default(cuid())
+  companyId String   @unique
+  apiId     Int
+  apiHash   String // зашифровано (src/lib/crypto.ts)
+  phone     String   @default("")
+  session   String   @default("") // зашифрованная сессия; пусто — вход не завершён
+  codeHash  String   @default("") // временно, пока ждём код из Telegram
+  status    String   @default("NEW") // NEW, CODE, PASSWORD, READY, ERROR
+  userName  String   @default("")
+  lastError String?
+  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+// Выплата бонусов за выкуп сотруднику или приглашённому перекупу. К выплате = начислено − выплачено.
+model BuybackPayout {
+  id          String   @id @default(cuid())
+  companyId   String
+  userId      String // кому выплатили
+  amount      Int // коп., больше нуля
+  cashTxId    String? // расход в кассе
+  comment     String?
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [companyId, userId], references: [companyId, id])
+
+  @@index([companyId, userId])
 }

@@ -12,11 +12,12 @@ export function MarketTabs({ user }: { user: U }) {
     { href: "/market/search", label: "Поиск", exact: false, show: has("buyback") },
     { href: "/market/results", label: "Результаты", exact: false, show: has("buyback") },
     { href: "/market/summary", label: "Сводка", exact: false, show: has("marketSummary") },
+    { href: "/iphones", label: "Новые iPhone", exact: false, show: has("iphones") || has("iphonesAdmin") },
     { href: "/market/sources", label: "Источники", exact: false, show: has("buybackSources") },
     { href: "/market/settings", label: "Настройки", exact: false, show: has("buybackSources") },
   ].filter((t) => t.show);
   return (
-    <div className="tabbar mb-4 flex-wrap">
+    <div className="tabbar tabbar-dup mb-4 flex-wrap">
       {tabs.map((t) => (
         <NavLink key={t.href} href={t.href} exact={t.exact}>
           {t.label}

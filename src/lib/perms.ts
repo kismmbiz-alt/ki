@@ -20,6 +20,8 @@ export const PERMS = [
   { key: "buyback", group: "Рынок", label: "Оценка, поиск объявлений, выкуп и результаты" },
   { key: "buybackSources", group: "Рынок", label: "Настраивать источники объявлений, наценку и бонусы" },
   { key: "marketSummary", group: "Рынок", label: "Сводка: сколько заработали и на что потратили" },
+  { key: "iphones", group: "Новые iPhone", label: "Видеть цены для клиента и доступные плюшки" },
+  { key: "iphonesAdmin", group: "Новые iPhone", label: "Поставщики, закупочные цены, наценка и расходы (по умолчанию только владелец)" },
   { key: "settings", group: "Настройки", label: "Настройки, справочники, склады и кассы" },
   { key: "users", group: "Настройки", label: "Сотрудники и должности" },
   { key: "clientContacts", group: "Бонусы", label: "Видеть телефоны, почту и паспорт клиентов (по умолчанию только владелец)" },
@@ -29,11 +31,13 @@ export const PERMS = [
 export type Permission = (typeof PERMS)[number]["key"];
 export const ALL_PERMS: Permission[] = PERMS.map((p) => p.key);
 /** Всё, кроме того, что по умолчанию видит только владелец. */
-export const STAFF_ALL: Permission[] = ALL_PERMS.filter((p) => p !== "clientContacts" && p !== "bonusManual");
+export const STAFF_ALL: Permission[] = ALL_PERMS.filter((p) => p !== "clientContacts" && p !== "bonusManual" && p !== "iphonesAdmin");
 export const isPerm = (s: string): s is Permission => (ALL_PERMS as string[]).includes(s);
 
-const MANAGER: Permission[] = ["dashboardMoney", "allOrders", "orderAssign", "orderPay", "sales", "salesReturn", "stock", "stockDocs", "cash", "cashOps", "buyback"];
+const MANAGER: Permission[] = ["dashboardMoney", "allOrders", "orderAssign", "orderPay", "sales", "salesReturn", "stock", "stockDocs", "cash", "cashOps", "buyback", "iphones"];
 const MASTER: Permission[] = ["stock", "buyback"];
+/** Приглашённый перекуп: только «Рынок» — оценка, поиск, свои выкупы и бонусы. Больше ничего, даже если отметить в должности. */
+export const PARTNER_PERMS: Permission[] = ["buyback"];
 
 /** Права по умолчанию, если у сотрудника не выбрана должность. */
 export const ROLE_PERMS: Record<Role, Permission[]> = {
@@ -41,6 +45,7 @@ export const ROLE_PERMS: Record<Role, Permission[]> = {
   ADMIN: STAFF_ALL,
   MANAGER,
   MASTER,
+  PARTNER: PARTNER_PERMS,
 };
 
 /** Должности, которые создаются в каждой компании. Их можно переименовать и настроить. */
@@ -49,17 +54,19 @@ export const DEFAULT_POSITIONS: { name: string; baseRole: Exclude<Role, "OWNER">
   {
     name: "Редактор",
     baseRole: "MANAGER",
-    perms: ["dashboardMoney", "allOrders", "orderAssign", "orderPay", "sales", "salesReturn", "stock", "stockDocs", "cost", "cash", "cashOps", "buyback", "settings"],
+    perms: ["dashboardMoney", "allOrders", "orderAssign", "orderPay", "sales", "salesReturn", "stock", "stockDocs", "cost", "cash", "cashOps", "buyback", "iphones", "settings"],
   },
   { name: "Менеджер", baseRole: "MANAGER", perms: MANAGER },
-  { name: "Перекуп", baseRole: "MANAGER", perms: ["buyback", "sales", "stock", "stockDocs", "cost", "cash", "cashOps"] },
+  { name: "Перекуп", baseRole: "MANAGER", perms: ["buyback", "sales", "stock", "stockDocs", "cost", "cash", "cashOps", "iphones"] },
   { name: "Мастер", baseRole: "MASTER", perms: MASTER },
+  { name: "Приглашённый перекуп", baseRole: "PARTNER", perms: PARTNER_PERMS },
 ];
 
 export const BASE_ROLE_LABEL: Record<Exclude<Role, "OWNER">, string> = {
   ADMIN: "Полный доступ",
   MANAGER: "Сотрудник",
   MASTER: "Мастер (берёт заказы в работу)",
+  PARTNER: "Приглашённый перекуп (только «Рынок» и свои выкупы)",
 };
 
 type Subject = { role: Role; perms?: readonly string[] };
@@ -67,5 +74,14 @@ type Subject = { role: Role; perms?: readonly string[] };
 /** Есть ли у сотрудника право. Владелец может всё. */
 export function can(u: Subject, p: Permission) {
   if (u.role === "OWNER") return true;
+  if (u.role === "PARTNER" && !PARTNER_PERMS.includes(p)) return false;
   return (u.perms ?? ROLE_PERMS[u.role]).includes(p);
+}
+
+/** Разделы, куда может зайти приглашённый перекуп. Всё остальное (заказы, клиенты, склад, кассы) ему закрыто. */
+export const PARTNER_PATHS = ["/market", "/settings"];
+export function partnerMayOpen(path: string) {
+  if (path === "/settings") return true; // только «Общие»: пароль и 2FA
+  if (path.startsWith("/market/summary") || path.startsWith("/market/sources") || path.startsWith("/market/settings")) return false;
+  return path === "/market" || path.startsWith("/market/");
 }

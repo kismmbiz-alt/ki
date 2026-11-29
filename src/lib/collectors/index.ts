@@ -6,6 +6,7 @@ import { fetchVk } from "./vk";
 import { fetchAvito } from "./avito";
 import { backfillParsed, snapshotAllCompanies } from "../market/prices";
 import type { FoundPost } from "./text";
+import { refreshDueIphones } from "../iphones/domain";
 
 /** Как часто проверять один источник. */
 export const CHECK_EVERY_MIN = 10;
@@ -84,6 +85,7 @@ export function startCollector() {
     busy = true;
     try {
       await collectDue();
+      await refreshDueIphones().catch((e) => console.error("[iphone] прайсы:", e));
       await backfillParsed();
       if (Date.now() - lastSnapshot > 36e5) {
         await snapshotAllCompanies();

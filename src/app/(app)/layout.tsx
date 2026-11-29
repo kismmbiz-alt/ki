@@ -15,6 +15,7 @@ import {
   Wallet,
   Wrench,
 } from "lucide-react";
+import { prisma } from "@/lib/db";
 import { can, requireUser, ROLE_LABEL } from "@/lib/auth";
 import { logout } from "../(auth)/actions";
 import { switchLocation, toggleTheme } from "./actions";
@@ -23,6 +24,7 @@ import { SideNav, type SubItem } from "@/components/side-nav";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const { user, company, locations, location, platformAdmin, support } = await requireUser();
+  const pendingRequests = platformAdmin && !support ? await prisma.company.count({ where: { approval: "PENDING" } }) : 0;
   const dark = (await cookies()).get("theme")?.value !== "light";
   const role = user.role;
   const I = { size: 18, strokeWidth: 1.8 };
@@ -72,15 +74,17 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       ]),
     },
     {
-      href: "/market",
+      href: has("buyback") ? "/market" : has("marketSummary") ? "/market/summary" : "/iphones",
       label: "Рынок",
       icon: <HandCoins {...I} />,
-      show: has("buyback") || has("marketSummary"),
+      show: has("buyback") || has("marketSummary") || has("iphones") || has("iphonesAdmin"),
+      match: ["/market", "/iphones"],
       children: sub([
         { href: "/market", label: "Оценка", exact: true, show: has("buyback") },
         { href: "/market/search", label: "Поиск", show: has("buyback") },
         { href: "/market/results", label: "Результаты", show: has("buyback") },
         { href: "/market/summary", label: "Сводка", show: has("marketSummary") },
+        { href: "/iphones", label: "Новые iPhone", show: has("iphones") || has("iphonesAdmin") },
         { href: "/market/sources", label: "Источники", show: has("buybackSources") },
         { href: "/market/settings", label: "Настройки", show: has("buybackSources") },
       ]),
@@ -122,6 +126,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         { href: "/settings/positions", label: "Должности и права", show: has("users") },
         { href: "/settings/statuses", label: "Статусы", show: has("settings") },
         { href: "/settings/prices", label: "Цены", show: has("settings") },
+        { href: "/sales/tiles", label: "Плитки продажи", show: has("settings") },
         { href: "/settings/bonus", label: "Бонусная система", show: has("settings") },
         { href: "/settings/prints", label: "Печатные формы", show: has("settings") },
         { href: "/settings/catalog", label: "Прайс и источники", show: has("settings") },
@@ -129,11 +134,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     },
     {
       href: "/platform",
-      label: "Платформа",
+      label: pendingRequests ? `Платформа (${pendingRequests})` : "Платформа",
       icon: <ShieldCheck {...I} />,
       show: platformAdmin && !support,
       children: [
         { href: "/platform", label: "Стабильность", exact: true },
+        { href: "/platform/requests", label: pendingRequests ? `Заявки (${pendingRequests})` : "Заявки" },
         { href: "/platform/companies", label: "Компании" },
         { href: "/platform/invites", label: "Приглашения" },
         { href: "/platform/support", label: "Журнал поддержки" },
@@ -141,7 +147,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     },
   ]
     .filter((n) => n.show)
-    .map(({ show: _show, ...n }) => n);
+    // приглашённый перекуп видит только «Рынок» и свои настройки (пароль, 2FA)
+    .filter((n) => role !== "PARTNER" || n.href.startsWith("/market") || n.href === "/settings")
+    .map(({ show: _show, ...n }) => (role === "PARTNER" && n.href === "/settings" ? { ...n, children: [] } : n));
 
   return (
     <div className={`min-h-screen md:flex ${dark ? "theme-dark" : ""}`}>

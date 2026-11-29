@@ -5,8 +5,6 @@ import { dt, PageHeader } from "@/components/ui";
 import { Form, Submit } from "@/components/form";
 import { SaleCart } from "@/components/sale-cart";
 import { currentShift } from "@/lib/domain/sales";
-import { withDescendants } from "@/lib/domain/groups";
-import { groupOptions } from "../stock/_ui/product-fields";
 import { bonusLookupAction, createSaleAction, openShiftAction } from "./actions";
 import { SalesTabs } from "./_tabs";
 import { saleTiles } from "@/lib/domain/sale-tiles";
@@ -29,18 +27,23 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
     currentShift({ db, companyId: ctx.company.id }, { locationId: loc.id, cashboxId: boxId }),
   ]);
   const opts = (await priceOptions(db, ctx.company.id)).filter((o) => o.key !== "cost" && (o.key !== "min" || !hideMin));
-  const list = products
+  const all = products
     .map((p) => {
       const prices = Object.fromEntries(opts.map((o) => [o.key, priceOf(p, o.key)]));
       const qty = p.stocks.find((s) => s.warehouseId === wh?.id)?.qty ?? 0;
       const other = p.stocks.filter((s) => s.warehouseId !== wh?.id).reduce((s, x) => s + x.qty, 0);
       return { id: p.id, name: p.name, sku: p.sku, price: p.price, minPrice: hideMin ? null : p.minPrice, qty, other, barcode: p.barcode, groupId: p.groupId, prices, isService: p.isService };
-    })
-    // работы и услуги всегда доступны: у них нет остатков
+    });
+  // работы и услуги всегда доступны: у них нет остатков
+  const list = all
     .filter((p) => p.isService || p.qty > 0 || p.other > 0)
     .sort((a, b) => Number(!!a.isService) - Number(!!b.isService) || b.qty - a.qty || a.name.localeCompare(b.name));
 
   const tiles = await saleTiles(db, new Set(list.map((p) => p.id)));
+  // товары с плиток показываем всегда, даже если остатка нет: видно, что выбрал руководитель
+  const inList = new Set(list.map((p) => p.id));
+  const tileIds = new Set([...tiles.priority, ...tiles.frequent.map((t) => t?.id)].filter((id): id is string => !!id));
+  const tileExtra = all.filter((p) => tileIds.has(p.id) && !inList.has(p.id));
 
   // на компьютере экран продажи занимает ровно высоту окна: без прокрутки страницы
   return (
@@ -61,7 +64,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
       {warehouses.length > 1 && <WarehousePills warehouses={warehouses} current={wh?.id ?? null} href={(w) => `/sales?w=${w}`} />}
       <Form action={createSaleAction} resetOnOk={false} className="flex min-h-0 flex-1 flex-col">
         <input type="hidden" name="warehouseId" value={wh?.id ?? ""} />
-        <SaleCart maxDiscountPct={ctx.user.role === "OWNER" ? null : (ctx.user.position?.maxDiscountPct ?? null)} tiles={tiles} tilesHref={can(ctx.user, "settings") ? "/sales/tiles" : undefined} bonus={ctx.company.bonusEnabled ? { maxPct: ctx.company.bonusMaxPayPct } : null} lookup={bonusLookupAction} products={list} groups={groupOptions(groups).map((x) => ({ ...x, ids: withDescendants(groups, x.id) }))} priceOptions={opts} defaultPriceKey={opts.some((o) => o.key === ctx.company.salePriceKey) ? ctx.company.salePriceKey : "retail"}>
+        <SaleCart maxDiscountPct={ctx.user.role === "OWNER" ? null : (ctx.user.position?.maxDiscountPct ?? null)} tiles={tiles} tileExtra={tileExtra} tilesHref={can(ctx.user, "settings") ? "/sales/tiles" : undefined} bonus={ctx.company.bonusEnabled ? { maxPct: ctx.company.bonusMaxPayPct } : null} lookup={bonusLookupAction} products={list} groups={groups.map((x) => ({ id: x.id, name: x.name, parentId: x.parentId }))} priceOptions={opts} defaultPriceKey={opts.some((o) => o.key === ctx.company.salePriceKey) ? ctx.company.salePriceKey : "retail"}>
           <CashboxField cashboxes={cashboxes} defaultValue={boxId} label="В кассу" />
           <Submit className="w-full py-3 text-base">Провести продажу</Submit>
         </SaleCart>

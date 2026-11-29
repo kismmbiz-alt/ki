@@ -128,7 +128,10 @@ export async function importProducts(t: Tenant, table: Table, o: { locationId: s
   const existing = await t.db.product.findMany({ select: { id: true, name: true, sku: true } });
   const bySku = new Map(existing.filter((p) => p.sku).map((p) => [p.sku!.toLowerCase(), p.id]));
   const byName = new Map(existing.map((p) => [p.name.toLowerCase(), p.id]));
-  const groups = new Map((await t.db.productGroup.findMany()).map((g) => [g.name.toLowerCase(), g.id]));
+  const allGroups = await t.db.productGroup.findMany({ select: { id: true, name: true, parentId: true } });
+  const groups = new Map(allGroups.map((g) => [g.name.toLowerCase(), g.id]));
+  // путь «Аксессуары / Apple Watch» (как «Скопировать путь» в дереве групп) — ищем и создаём по уровням
+  const byPath = new Map(allGroups.map((g) => [`${g.parentId ?? ""}|${g.name.toLowerCase()}`, g.id]));
   const suppliers = new Map((await t.db.supplier.findMany()).map((s) => [s.name.toLowerCase(), s.id]));
   const stock: { productId: string; qty: number }[] = [];
 
@@ -160,11 +163,24 @@ export async function importProducts(t: Tenant, table: Table, o: { locationId: s
     try {
       const gName = get(r, "group");
       let groupId: string | undefined;
-      if (gName) {
+      if (gName && gName.includes(" / ")) {
+        let parent: string | null = null;
+        for (const part of gName.split(" / ").map((x) => x.trim()).filter(Boolean)) {
+          const key = `${parent ?? ""}|${part.toLowerCase()}`;
+          let gid = byPath.get(key);
+          if (!gid) {
+            gid = (await t.db.productGroup.create({ data: { companyId: t.companyId, name: part.slice(0, 100), parentId: parent } })).id;
+            byPath.set(key, gid);
+          }
+          parent = gid;
+        }
+        groupId = parent ?? undefined;
+      } else if (gName) {
         groupId = groups.get(gName.toLowerCase());
         if (!groupId) {
           groupId = (await t.db.productGroup.create({ data: { companyId: t.companyId, name: gName.slice(0, 100) } })).id;
           groups.set(gName.toLowerCase(), groupId);
+          byPath.set(`|${gName.toLowerCase()}`, groupId);
         }
       }
       const sName = get(r, "supplier");

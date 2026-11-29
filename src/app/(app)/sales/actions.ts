@@ -78,8 +78,14 @@ export const saveSaleTilesAction = safe(async (fd) => {
   const ctx = await requirePermission("settings");
   for (const side of ["PRIORITY", "FREQUENT"]) {
     for (let slot = 0; slot < 4; slot++) {
-      const productId = String(fd.get(`${side}-${slot}`) ?? "");
+      let productId = String(fd.get(`${side}-${slot}`) ?? "");
       await ctx.db.saleTile.deleteMany({ where: { side, slot } });
+      // работа из «Прайса работ»: заводим такую же услугу для продажи (без остатков)
+      if (productId.startsWith("s:")) {
+        const s = await ctx.db.service.findUniqueOrThrow({ where: { id: productId.slice(2) } });
+        const found = await ctx.db.product.findFirst({ where: { isService: true, isActive: true, name: { equals: s.name.trim(), mode: "insensitive" } } });
+        productId = found?.id ?? (await ctx.db.product.create({ data: { companyId: ctx.company.id, name: s.name.trim(), price: s.price, repairPrice: s.price, isService: true } })).id;
+      }
       if (productId) {
         await ctx.db.product.findUniqueOrThrow({ where: { id: productId } });
         await ctx.db.saleTile.create({ data: { companyId: ctx.company.id, side, slot, productId } });

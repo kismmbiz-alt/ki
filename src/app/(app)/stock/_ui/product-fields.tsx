@@ -1,8 +1,8 @@
 import { Field, Input, inputCls, Select } from "@/components/ui";
 import { kopToInput } from "@/lib/money";
-import { flattenGroups, indentLabel } from "@/lib/domain/groups";
+import { GroupPicker } from "@/components/group-picker";
 
-type G = { id: string; name: string; parentId: string | null };
+type G = { id: string; name: string; parentId: string | null; salaryPercent?: number | null; salaryFixed?: number | null };
 type P = {
   name?: string;
   sku?: string | null;
@@ -22,12 +22,9 @@ type P = {
   description?: string | null;
   isSerial?: boolean;
   isService?: boolean;
+  salaryPercent?: number | null;
+  salaryFixed?: number | null;
 };
-
-/** Группы списком: подгруппы с отступом, обычным текстом. */
-export function groupOptions(groups: G[]) {
-  return flattenGroups(groups).map((g) => ({ id: g.id, label: indentLabel(g.name, g.depth) }));
-}
 
 export function ProductFields({
   p = {},
@@ -58,16 +55,10 @@ export function ProductFields({
         <Input name="name" required defaultValue={p.name} placeholder="Дисплей iPhone 11 (оригинал)" />
       </Field>
       <div className="grid grid-cols-2 gap-2">
-        <Field label="Группа">
-          <Select name="groupId" defaultValue={p.groupId ?? defaultGroupId ?? ""}>
-            <option value="">Без группы</option>
-            {groupOptions(groups).map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.label}
-              </option>
-            ))}
-          </Select>
-        </Field>
+        <div className="block">
+          <span className="mb-1 block text-xs font-medium text-slate-500">Группа</span>
+          <GroupPicker groups={groups} name="groupId" defaultValue={p.groupId ?? defaultGroupId ?? ""} create />
+        </div>
         <Field label="Поставщик">
           <Select name="supplierId" defaultValue={p.supplierId ?? ""}>
             <option value="">—</option>
@@ -117,6 +108,14 @@ export function ProductFields({
         </Field>
         <Field label="Страна">
           <Input name="country" defaultValue={p.country ?? ""} />
+        </Field>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="Зарплата (%)" hint="пусто — по группе или из карточки сотрудника">
+          <Input name="salaryPercent" inputMode="decimal" defaultValue={p.salaryPercent != null ? kopToInput(p.salaryPercent) : ""} placeholder="Из карточки сотрудника" />
+        </Field>
+        <Field label="Зарплата (₽)" hint="за единицу товара">
+          <Input name="salaryFixed" inputMode="decimal" defaultValue={p.salaryFixed != null ? kopToInput(p.salaryFixed) : ""} placeholder="Из карточки сотрудника" />
         </Field>
       </div>
       <Field label="Характеристики" hint="память, цвет, состояние, комплект">

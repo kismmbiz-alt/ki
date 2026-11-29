@@ -42,10 +42,15 @@ export const TENANT_MODELS = new Set<string>([
   "ListingSource",
   "Listing",
   "MarketSnapshot",
+  "MarketOwnPrice",
   "Position",
   "Cashbox",
   "Warehouse",
   "ActionLog",
+  "IphoneSupplier",
+  "IphonePrice",
+  "TgAccount",
+  "BuybackPayout",
 ]);
 
 const WHERE_OPS = new Set([

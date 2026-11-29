@@ -173,7 +173,7 @@ export const savePositionAction = safe(async (fd) => {
   const name = str(fd, "name");
   if (!name) throw new Error("Укажите название должности");
   const baseRole = str(fd, "baseRole") as Role;
-  if (!["ADMIN", "MANAGER", "MASTER"].includes(baseRole)) throw new Error("Выберите тип доступа");
+  if (!["ADMIN", "MANAGER", "MASTER", "PARTNER"].includes(baseRole)) throw new Error("Выберите тип доступа");
   const perms = fd.getAll("perms").map(String).filter(isPerm);
   const md = str(fd, "maxDiscountPct");
   const maxDiscountPct = md === "" ? null : Math.min(100, Math.max(0, Math.round(Number(md.replace(",", ".")) || 0)));
