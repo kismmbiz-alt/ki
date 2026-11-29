@@ -3,7 +3,8 @@ import { PeriodPicker } from "@/components/period-picker";
 import { can, requirePermission } from "@/lib/auth";
 import { btn, Input, PageHeader, Select, Stat } from "@/components/ui";
 import { rub } from "@/lib/money";
-import { flattenGroups, indentLabel, withDescendants } from "@/lib/domain/groups";
+import { withDescendants } from "@/lib/domain/groups";
+import { GroupPicker } from "@/components/group-picker";
 import { productSales, salesTree } from "@/lib/domain/product-sales";
 import { ReportsTabs } from "../_tabs";
 
@@ -52,15 +53,7 @@ export default async function ProductSalesPage({ searchParams }: { searchParams:
             </option>
           ))}
         </Select>
-        <Select name="g" defaultValue={sp.g ?? ""}>
-          <option value="">Все группы</option>
-          <option value="none">Без группы</option>
-          {flattenGroups(groups).map((g) => (
-            <option key={g.id} value={g.id}>
-              {indentLabel(g.name, g.depth)}
-            </option>
-          ))}
-        </Select>
+        <GroupPicker groups={groups} name="g" defaultValue={sp.g ?? ""} placeholder="Все группы" extra={[{ id: "", label: "Все группы" }, { id: "none", label: "Без группы" }]} />
         <Select name="src" defaultValue={src}>
           <option value="all">Продажи и заказы</option>
           <option value="sales">Только продажи</option>

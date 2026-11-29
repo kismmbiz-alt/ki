@@ -5,8 +5,6 @@ import { dt, PageHeader } from "@/components/ui";
 import { Form, Submit } from "@/components/form";
 import { SaleCart } from "@/components/sale-cart";
 import { currentShift } from "@/lib/domain/sales";
-import { withDescendants } from "@/lib/domain/groups";
-import { groupOptions } from "../stock/_ui/product-fields";
 import { bonusLookupAction, createSaleAction, openShiftAction } from "./actions";
 import { SalesTabs } from "./_tabs";
 import { saleTiles } from "@/lib/domain/sale-tiles";
@@ -66,7 +64,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
       {warehouses.length > 1 && <WarehousePills warehouses={warehouses} current={wh?.id ?? null} href={(w) => `/sales?w=${w}`} />}
       <Form action={createSaleAction} resetOnOk={false} className="flex min-h-0 flex-1 flex-col">
         <input type="hidden" name="warehouseId" value={wh?.id ?? ""} />
-        <SaleCart maxDiscountPct={ctx.user.role === "OWNER" ? null : (ctx.user.position?.maxDiscountPct ?? null)} tiles={tiles} tileExtra={tileExtra} tilesHref={can(ctx.user, "settings") ? "/sales/tiles" : undefined} bonus={ctx.company.bonusEnabled ? { maxPct: ctx.company.bonusMaxPayPct } : null} lookup={bonusLookupAction} products={list} groups={groupOptions(groups).map((x) => ({ ...x, ids: withDescendants(groups, x.id) }))} priceOptions={opts} defaultPriceKey={opts.some((o) => o.key === ctx.company.salePriceKey) ? ctx.company.salePriceKey : "retail"}>
+        <SaleCart maxDiscountPct={ctx.user.role === "OWNER" ? null : (ctx.user.position?.maxDiscountPct ?? null)} tiles={tiles} tileExtra={tileExtra} tilesHref={can(ctx.user, "settings") ? "/sales/tiles" : undefined} bonus={ctx.company.bonusEnabled ? { maxPct: ctx.company.bonusMaxPayPct } : null} lookup={bonusLookupAction} products={list} groups={groups.map((x) => ({ id: x.id, name: x.name, parentId: x.parentId }))} priceOptions={opts} defaultPriceKey={opts.some((o) => o.key === ctx.company.salePriceKey) ? ctx.company.salePriceKey : "retail"}>
           <CashboxField cashboxes={cashboxes} defaultValue={boxId} label="В кассу" />
           <Submit className="w-full py-3 text-base">Провести продажу</Submit>
         </SaleCart>

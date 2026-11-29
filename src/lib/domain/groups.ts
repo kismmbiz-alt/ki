@@ -49,3 +49,27 @@ export const canNest = (groups: GroupNode[], id: string, newParent: string | nul
 
 /** Подпись для выпадающих списков: отступ пробелами, без чёрточек. */
 export const indentLabel = (name: string, depth: number) => "    ".repeat(depth) + name;
+
+// ---------- Зарплата по группе / товару (как в LiveSklad) ----------
+
+export type SalaryGroup = GroupNode & { salaryPercent: number | null; salaryFixed: number | null };
+export type SalaryOverride = { percent: number; fixed: number; from: string };
+
+const hasSalary = (x: { salaryPercent: number | null; salaryFixed: number | null }) => x.salaryPercent != null || x.salaryFixed != null;
+
+/** Правило зарплаты для товара: своё в карточке товара → ближайшая группа вверх по дереву → нет (карточка сотрудника). */
+export function salaryOverride(product: { name: string; groupId: string | null; salaryPercent: number | null; salaryFixed: number | null } | undefined, groups: SalaryGroup[]): SalaryOverride | null {
+  if (!product) return null;
+  if (hasSalary(product)) return { percent: product.salaryPercent ?? 0, fixed: product.salaryFixed ?? 0, from: `товар «${product.name}»` };
+  const path = groupPath(groups, product.groupId) as SalaryGroup[];
+  for (let i = path.length - 1; i >= 0; i--) if (hasSalary(path[i])) return { percent: path[i].salaryPercent ?? 0, fixed: path[i].salaryFixed ?? 0, from: `группа «${path[i].name}»` };
+  return null;
+}
+
+/** Подпись правила группы в дереве: «2%, 200 руб». */
+export function salaryNote(x: { salaryPercent: number | null; salaryFixed: number | null }) {
+  const parts: string[] = [];
+  if (x.salaryPercent != null) parts.push(`${(x.salaryPercent / 100).toLocaleString("ru-RU", { maximumFractionDigits: 2 })}%`);
+  if (x.salaryFixed != null) parts.push(`${(x.salaryFixed / 100).toLocaleString("ru-RU", { maximumFractionDigits: 2 })} руб`);
+  return parts.join(", ");
+}

@@ -141,46 +141,46 @@ model Company {
   approvalAt            DateTime? // когда менялся статус
   createdAt             DateTime       @default(now())
 
-  locations      Location[]
-  users          User[]
-  clients        Client[]
-  statuses       OrderStatus[]
-  orders         Order[]
-  orderItems     OrderItem[]
-  orderEvents    OrderEvent[]
-  services       Service[]
-  products       Product[]
-  stocks         Stock[]
-  stockMoves     StockMove[]
-  transactions   CashTransaction[]
-  sales          Sale[]
-  saleItems      SaleItem[]
-  adSources      AdSource[]
-  dictItems      DictItem[]
-  orderFiles     OrderFile[]
-  listingSources ListingSource[]
-  productGroups  ProductGroup[]
-  suppliers      Supplier[]
-  stockDocs      StockDoc[]
-  stockDocItems  StockDocItem[]
-  cashShifts     CashShift[]
-  listings       Listing[]
-  buybackPayouts BuybackPayout[]
-  positions      Position[]
-  warehouses     Warehouse[]
-  cashboxes      Cashbox[]
-  actionLogs     ActionLog[]
-  marketPrices   MarketSnapshot[]
-  ownPrices      MarketOwnPrice[]
-  priceTypes     PriceType[]
-  supportLogs    SupportLog[]
-  productPrices  ProductPrice[]
-  printTemplates PrintTemplate[]
-  salaryRules    SalaryRule[]
-  salaryEntries  SalaryEntry[]
-  cashTxLogs     CashTxLog[]
-  saleTiles      SaleTile[]
-  bonusTxs       BonusTx[]
+  locations       Location[]
+  users           User[]
+  clients         Client[]
+  statuses        OrderStatus[]
+  orders          Order[]
+  orderItems      OrderItem[]
+  orderEvents     OrderEvent[]
+  services        Service[]
+  products        Product[]
+  stocks          Stock[]
+  stockMoves      StockMove[]
+  transactions    CashTransaction[]
+  sales           Sale[]
+  saleItems       SaleItem[]
+  adSources       AdSource[]
+  dictItems       DictItem[]
+  orderFiles      OrderFile[]
+  listingSources  ListingSource[]
+  productGroups   ProductGroup[]
+  suppliers       Supplier[]
+  stockDocs       StockDoc[]
+  stockDocItems   StockDocItem[]
+  cashShifts      CashShift[]
+  listings        Listing[]
+  buybackPayouts  BuybackPayout[]
+  positions       Position[]
+  warehouses      Warehouse[]
+  cashboxes       Cashbox[]
+  actionLogs      ActionLog[]
+  marketPrices    MarketSnapshot[]
+  ownPrices       MarketOwnPrice[]
+  priceTypes      PriceType[]
+  supportLogs     SupportLog[]
+  productPrices   ProductPrice[]
+  printTemplates  PrintTemplate[]
+  salaryRules     SalaryRule[]
+  salaryEntries   SalaryEntry[]
+  cashTxLogs      CashTxLog[]
+  saleTiles       SaleTile[]
+  bonusTxs        BonusTx[]
   iphoneSuppliers IphoneSupplier[]
   iphonePrices    IphonePrice[]
   tgAccount       TgAccount?
@@ -449,27 +449,29 @@ model Service {
 }
 
 model Product {
-  id           String   @id @default(cuid())
-  companyId    String
-  name         String
-  sku          String?
-  barcode      String?
-  price        Int // розничная цена (продажа), коп.
-  repairPrice  Int? // ремонтная цена (в заказ), коп.
-  minPrice     Int? // минимальная цена, ниже которой продавать нельзя, коп.
-  cost         Int      @default(0) // средняя закупочная, коп.
-  minQty       Int      @default(0)
-  article      String? // артикул производителя
-  unit         String   @default("шт")
-  warrantyDays Int? // гарантия, дней
-  country      String?
-  description  String? // характеристики: память, цвет, состояние…
-  isSerial     Boolean  @default(false) // серийный товар (IMEI / S/N)
-  isService    Boolean  @default(false) // работа/услуга: без остатков, всегда доступна к продаже
-  groupId      String?
-  supplierId   String?
-  isActive     Boolean  @default(true)
-  createdAt    DateTime @default(now())
+  id            String   @id @default(cuid())
+  companyId     String
+  name          String
+  sku           String?
+  barcode       String?
+  price         Int // розничная цена (продажа), коп.
+  repairPrice   Int? // ремонтная цена (в заказ), коп.
+  minPrice      Int? // минимальная цена, ниже которой продавать нельзя, коп.
+  cost          Int      @default(0) // средняя закупочная, коп.
+  minQty        Int      @default(0)
+  article       String? // артикул производителя
+  unit          String   @default("шт")
+  warrantyDays  Int? // гарантия, дней
+  country       String?
+  description   String? // характеристики: память, цвет, состояние…
+  isSerial      Boolean  @default(false) // серийный товар (IMEI / S/N)
+  isService     Boolean  @default(false) // работа/услуга: без остатков, всегда доступна к продаже
+  salaryPercent Int? // зарплата за товар, сотые доли процента; пусто — из группы или карточки сотрудника
+  salaryFixed   Int? // зарплата за единицу, коп.
+  groupId       String?
+  supplierId    String?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
 
   company    Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
   group      ProductGroup?  @relation(fields: [companyId, groupId], references: [companyId, id])
@@ -738,7 +740,9 @@ model MarketSnapshot {
   @@index([companyId, day])
 }
 
-/** «Наша оценка»: прайс выкупа, который администратор загружает из Excel. Новая загрузка заменяет весь прайс компании. */
+/**
+ * «Наша оценка»: прайс выкупа, который администратор загружает из Excel. Новая загрузка заменяет весь прайс компании.
+ */
 model MarketOwnPrice {
   id          String   @id @default(cuid())
   companyId   String
@@ -761,11 +765,14 @@ model MarketOwnPrice {
 // ---------- Склад: группы, поставщики, документы ----------
 
 model ProductGroup {
-  id        String  @id @default(cuid())
-  companyId String
-  name      String
-  parentId  String?
-  sort      Int     @default(0)
+  id            String  @id @default(cuid())
+  companyId     String
+  name          String
+  parentId      String?
+  sort          Int     @default(0)
+  // Зарплата по группе (как в LiveSklad): важнее правил в карточке сотрудника.
+  salaryPercent Int? // сотые доли процента: 200 = 2%
+  salaryFixed   Int? // фикс за единицу товара, коп.
 
   company  Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
   parent   ProductGroup?  @relation("GroupTree", fields: [companyId, parentId], references: [companyId, id])
@@ -1182,7 +1189,9 @@ model ConsentLog {
 
 // ---------- Новые iPhone: прайсы поставщиков ----------
 
-/** Поставщик новых iPhone. Название и ссылку видит только руководитель, менеджеры — только псевдоним. */
+/**
+ * Поставщик новых iPhone. Название и ссылку видит только руководитель, менеджеры — только псевдоним.
+ */
 model IphoneSupplier {
   id            String    @id @default(cuid())
   companyId     String
@@ -1208,7 +1217,9 @@ model IphoneSupplier {
   @@index([companyId])
 }
 
-/** Одна строка прайса поставщика: модель, память, цвет и закупочная цена. */
+/**
+ * Одна строка прайса поставщика: модель, память, цвет и закупочная цена.
+ */
 model IphonePrice {
   id         String   @id @default(cuid())
   companyId  String
@@ -1229,7 +1240,9 @@ model IphonePrice {
   @@index([companyId, supplierId])
 }
 
-/** Аккаунт Telegram компании для чтения закрытых постов поставщиков. Ключи и сессия хранятся зашифрованными. */
+/**
+ * Аккаунт Telegram компании для чтения закрытых постов поставщиков. Ключи и сессия хранятся зашифрованными.
+ */
 model TgAccount {
   id        String   @id @default(cuid())
   companyId String   @unique
@@ -1249,14 +1262,14 @@ model TgAccount {
 
 // Выплата бонусов за выкуп сотруднику или приглашённому перекупу. К выплате = начислено − выплачено.
 model BuybackPayout {
-  id         String   @id @default(cuid())
-  companyId  String
-  userId     String // кому выплатили
-  amount     Int // коп., больше нуля
-  cashTxId   String? // расход в кассе
-  comment    String?
+  id          String   @id @default(cuid())
+  companyId   String
+  userId      String // кому выплатили
+  amount      Int // коп., больше нуля
+  cashTxId    String? // расход в кассе
+  comment     String?
   createdById String?
-  createdAt  DateTime @default(now())
+  createdAt   DateTime @default(now())
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
   user    User    @relation(fields: [companyId, userId], references: [companyId, id])

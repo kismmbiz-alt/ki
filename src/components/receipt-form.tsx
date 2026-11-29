@@ -1,5 +1,7 @@
 "use client";
 
+import { descendantsOf, GroupPicker, type PickerGroup } from "./group-picker";
+
 import { useMemo, useState } from "react";
 import { BookOpen, FileUp, PackagePlus, Plus, Trash2, X } from "lucide-react";
 import { inputCls } from "./ui";
@@ -47,7 +49,7 @@ export function ReceiptForm({
   showCost,
 }: {
   products: P[];
-  groups: { id: string; label: string; ids: string[] }[];
+  groups: PickerGroup[];
   warehouses: Opt[];
   suppliers: Opt[];
   users: Opt[];
@@ -80,8 +82,8 @@ export function ReceiptForm({
   };
   const set = (i: number, k: keyof Row, v: string) => setRows((rs) => rs.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
   const total = rows.reduce((s, r) => s + num(r.qty) * num(r.cost), 0);
-  const dictGroup = groups.find((g) => g.id === dict);
-  const dictList = dict === null ? [] : products.filter((p) => (dict === "" ? true : dict === "none" ? !p.groupId : dictGroup?.ids.includes(p.groupId ?? ""))).slice(0, 200);
+  const dictIds = dict && dict !== "none" ? descendantsOf(groups, dict) : [];
+  const dictList = dict === null ? [] : products.filter((p) => (dict === "" ? true : dict === "none" ? !p.groupId : dictIds.includes(p.groupId ?? ""))).slice(0, 200);
 
   const payload = rows.map(({ key: _k, ...r }) => r);
   const serialOf = (r: Row) => (r.productId ? byId.get(r.productId)?.isSerial : r.newProduct?.isSerial) ?? false;
@@ -291,15 +293,7 @@ export function ReceiptForm({
         {dict !== null && (
           <div className="mb-4 rounded-lg border border-slate-200 bg-slate-50 p-3">
             <div className="mb-2 flex items-center gap-2">
-              <select value={dict} onChange={(e) => setDict(e.target.value)} className={`${inputCls} max-w-72`}>
-                <option value="">Все товары</option>
-                <option value="none">Без группы</option>
-                {groups.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.label}
-                  </option>
-                ))}
-              </select>
+              <GroupPicker groups={groups} value={dict} onChange={setDict} placeholder="Все товары" extra={[{ id: "", label: "Все товары" }, { id: "none", label: "Без группы" }]} className="w-72 max-w-full" />
               <span className="text-xs text-slate-500">{dictList.length} шт., нажмите на товар, чтобы добавить</span>
               <button type="button" onClick={() => setDict(null)} className="ml-auto rounded p-1 text-slate-400 hover:text-slate-700" aria-label="Закрыть справочник">
                 <X size={16} />
@@ -335,16 +329,10 @@ export function ReceiptForm({
               <Lbl label="Название *" className="sm:col-span-2">
                 <input className={inputCls} value={card.name} onChange={(e) => set2("name", e.target.value)} placeholder="iPhone 13 128GB Midnight" autoFocus />
               </Lbl>
-              <Lbl label="Группа">
-                <select className={inputCls} value={card.groupId} onChange={(e) => set2("groupId", e.target.value)}>
-                  <option value="">Без группы</option>
-                  {groups.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.label}
-                    </option>
-                  ))}
-                </select>
-              </Lbl>
+              <div className="block text-xs text-slate-500">
+                <span className="mb-1 block">Группа</span>
+                <GroupPicker groups={groups} value={card.groupId} onChange={(v) => set2("groupId", v)} create />
+              </div>
               <Lbl label="Код">
                 <input className={inputCls} value={card.sku} onChange={(e) => set2("sku", e.target.value)} />
               </Lbl>
