@@ -1,17 +1,19 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import type { Prisma } from "@prisma/client";
-import { ChevronRight, Download, FolderPlus, Plus, Search, Printer } from "lucide-react";
-import { flattenGroups, groupPath, withDescendants } from "@/lib/domain/groups";
+import { Download, Plus, Search, Printer } from "lucide-react";
+import { groupPath, withDescendants } from "@/lib/domain/groups";
+import { GroupTree } from "@/components/group-tree";
+import { GroupPicker } from "@/components/group-picker";
 import { can, requirePermission } from "@/lib/auth";
 import { btn, Card, Input, PageHeader, Select } from "@/components/ui";
 import { Form, Submit } from "@/components/form";
 import { RowLink } from "@/components/row-link";
 import { rub } from "@/lib/money";
-import { bulkProductsAction, createProductAction, saveGroupAction } from "./actions";
+import { bulkProductsAction, createProductAction } from "./actions";
 import { StockTabs } from "./_ui/tabs";
 import { WarehousePills } from "./_ui/wh-pills";
-import { groupOptions, ProductFields } from "./_ui/product-fields";
+import { ProductFields } from "./_ui/product-fields";
 
 type SP = { q?: string; f?: string; g?: string; new?: string; w?: string; t?: string };
 
@@ -30,24 +32,17 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
   }
   if (q) where.OR = [{ name: { contains: q, mode: "insensitive" } }, { sku: { contains: q, mode: "insensitive" } }, { barcode: q }];
   const allGroups = await db.productGroup.findMany({ orderBy: { name: "asc" } });
-  if (sp.g === "none") where.groupId = null;
-  else if (sp.g) where.groupId = { in: withDescendants(allGroups, sp.g) };
+  // как в LiveSklad: группа фильтрует список, а счётчики в дереве считаются по текущему фильтру без учёта группы
+  const inGroup = sp.g === "none" ? new Set<string | null>([null]) : sp.g ? new Set<string | null>(withDescendants(allGroups, sp.g)) : null;
 
   const warehouses = await db.warehouse.findMany({ where: { isActive: true, locationId: location?.id }, orderBy: [{ sort: "asc" }, { createdAt: "asc" }] });
   const wh = warehouses.find((w) => w.id === sp.w) ?? null;
   const groups = allGroups;
-  const [suppliers, products, counts, total] = await Promise.all([
+  const [suppliers, products] = await Promise.all([
     db.supplier.findMany({ where: { isActive: true }, orderBy: { name: "asc" } }),
-    db.product.findMany({ where, include: { stocks: true, group: true, supplier: true }, orderBy: { name: "asc" }, take: 2000 }),
-    db.product.groupBy({ by: ["groupId"], where: { isActive: true, isService: works }, _count: true }),
-    db.product.count({ where: { isActive: true, isService: works } }),
+    db.product.findMany({ where, include: { stocks: true, group: true, supplier: true }, orderBy: { name: "asc" }, take: 5000 }),
   ]);
-  const countBy = new Map(counts.map((c) => [c.groupId, c._count]));
-  const countIn = (id: string) => withDescendants(groups, id).reduce((n, g) => n + (countBy.get(g) ?? 0), 0);
-  const flat = flattenGroups(groups);
-  const openIds = new Set(sp.g && sp.g !== "none" ? groupPath(groups, sp.g).map((g) => g.id) : []);
-  const visible = flat.filter((g) => !g.parentId || openIds.has(g.parentId));
-  const rows = products
+  const allRows = products
     .map((p) => {
       const inHere = (s: { locationId: string; warehouseId: string }) => (wh ? s.warehouseId === wh.id : s.locationId === location?.id);
       const here = p.stocks.filter(inHere).reduce((s, x) => s + x.qty, 0);
@@ -56,6 +51,11 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
     })
     .filter((r) => (filter === "pos" ? r.here > 0 : filter === "low" ? r.low : filter === "zero" ? r.here <= 0 : true))
     .sort((a, b) => b.here - a.here || a.p.name.localeCompare(b.p.name));
+  const countBy = new Map<string | null, number>();
+  for (const r of allRows) countBy.set(r.p.groupId, (countBy.get(r.p.groupId) ?? 0) + 1);
+  const countIn = (id: string) => withDescendants(groups, id).reduce((n, g) => n + (countBy.get(g) ?? 0), 0);
+  const rows = inGroup ? allRows.filter((r) => inGroup.has(r.p.groupId)) : allRows;
+  const groupPathName = (id: string | null) => groupPath(groups, id).map((g) => g.name).join(" / ");
   const showCost = can(user, "cost");
   const tagRows = rows.filter((r) => r.here > 0).slice(0, 150);
   const value = rows.reduce((s, r) => s + Math.max(r.here, 0) * r.p.cost, 0);
@@ -64,7 +64,6 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
     for (const [k, v] of Object.entries({ ...sp, new: undefined, ...o })) if (v) u.set(k, v);
     return `/stock?${u}`;
   };
-  const tree = groupOptions(groups);
 
   return (
     <>
@@ -93,57 +92,16 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
       <WarehousePills warehouses={warehouses} current={wh?.id ?? null} href={(w) => qs({ w: w ?? undefined })} allLabel={warehouses.length > 1 ? "Все склады" : undefined} manage={can(user, "settings")} />
 
       <div className="grid gap-4 lg:grid-cols-[240px_1fr]">
-        <aside className="space-y-3">
-          <div className="rounded-xl border border-slate-200 bg-white p-2 text-sm">
-            <GroupLink href={qs({ g: undefined })} on={!sp.g} label={works ? "Все работы" : "Все товары"} n={total} />
-            <GroupLink href={qs({ g: "none" })} on={sp.g === "none"} label="Без группы" n={countBy.get(null) ?? 0} />
-            <div className="my-1 border-t border-slate-100" />
-            {visible.map((g) => (
-              <GroupLink key={g.id} href={qs({ g: g.id })} on={sp.g === g.id} label={g.name} n={countIn(g.id)} depth={g.depth} tree={g.hasChildren ? (openIds.has(g.id) ? "open" : "closed") : undefined} />
-            ))}
-          </div>
-          <details className="rounded-xl border border-slate-200 bg-white">
-            <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-sm text-blue-600">
-              <FolderPlus size={15} /> Новая группа
-            </summary>
-            <Form action={saveGroupAction} className="space-y-2 border-t border-slate-100 p-3">
-              <Input name="name" placeholder="Название" required />
-              <Select name="parentId" defaultValue="">
-                <option value="">Верхний уровень</option>
-                {tree.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.label}
-                  </option>
-                ))}
-              </Select>
-              <Submit variant="secondary">Создать</Submit>
-            </Form>
-          </details>
-          {sp.g && sp.g !== "none" && (
-            <details className="rounded-xl border border-slate-200 bg-white">
-              <summary className="cursor-pointer list-none px-3 py-2 text-sm text-slate-500">Изменить группу</summary>
-              <Form action={saveGroupAction} className="space-y-2 border-t border-slate-100 p-3" resetOnOk={false}>
-                <input type="hidden" name="id" value={sp.g} />
-                <Input name="name" defaultValue={groups.find((g) => g.id === sp.g)?.name} required />
-                <Select name="parentId" defaultValue={groups.find((g) => g.id === sp.g)?.parentId ?? ""}>
-                  <option value="">Верхний уровень</option>
-                  {tree
-                    .filter((g) => g.id !== sp.g)
-                    .map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.label}
-                      </option>
-                    ))}
-                </Select>
-                <div className="flex gap-2">
-                  <Submit variant="secondary">Сохранить</Submit>
-                  <button name="delete" value="1" className={btn("danger")} formNoValidate>
-                    Удалить
-                  </button>
-                </div>
-              </Form>
-            </details>
-          )}
+        <aside className="lg:sticky lg:top-4 lg:self-start">
+          <GroupTree
+            groups={groups.map((g) => ({ id: g.id, name: g.name, parentId: g.parentId, salaryPercent: g.salaryPercent, salaryFixed: g.salaryFixed, n: countIn(g.id) }))}
+            total={allRows.length}
+            noneCount={countBy.get(null) ?? 0}
+            selected={sp.g ?? null}
+            baseHref={qs({ g: undefined })}
+            allLabel={works ? "Все работы" : "Все товары"}
+            canEdit={can(user, "stockDocs")}
+          />
         </aside>
 
         <div className="min-w-0 space-y-3">
@@ -192,7 +150,7 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
           </div>
 
           <Form action={bulkProductsAction} resetOnOk={false} className="space-y-3">
-          {can(user, "stockDocs") && <BulkPanel tree={tree} suppliers={suppliers} archive={filter === "archive"} showCost={showCost} />}
+          {can(user, "stockDocs") && <BulkPanel groups={groups} suppliers={suppliers} archive={filter === "archive"} showCost={showCost} />}
           <div className="scroll-thin overflow-x-auto rounded-xl border border-slate-200 bg-white">
             <table className="w-full text-sm">
               <thead className="border-b border-slate-200 text-left text-xs text-slate-500">
@@ -220,7 +178,7 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
                       <div className="text-slate-900">{p.name}</div>
                       {(p.sku || p.barcode) && <div className="text-xs text-slate-500">{[p.sku && `Код: ${p.sku}`, p.barcode].filter(Boolean).join(" · ")}</div>}
                     </td>
-                    <td className="px-3 py-2 text-slate-600">{p.group?.name}</td>
+                    <td className="px-3 py-2 text-slate-600" title={groupPathName(p.groupId)}>{p.group?.name}</td>
                     <td className="px-3 py-2 text-blue-600">{p.supplier?.name}</td>
                     {!works && <td className={`px-3 py-2 text-right font-semibold ${low ? "text-red-600" : "text-slate-900"}`}>{here}</td>}
                     {!works && (locations.length > 1 || warehouses.length > 1) && <td className="px-3 py-2 text-right whitespace-nowrap text-slate-500">{other}</td>}
@@ -243,20 +201,8 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
   );
 }
 
-function GroupLink({ href, on, label, n, depth = 0, tree }: { href: string; on: boolean; label: string; n: number; depth?: number; tree?: "open" | "closed" }) {
-  return (
-    <Link href={href} style={{ paddingLeft: 10 + depth * 14 }} className={`flex items-center justify-between rounded-md py-1.5 pr-2.5 ${on ? "bg-blue-50 font-medium text-blue-700" : "text-slate-700 hover:bg-slate-100"}`}>
-      <span className="flex min-w-0 items-center gap-1">
-        {tree ? <ChevronRight size={13} className={`shrink-0 text-slate-400 transition ${tree === "open" ? "rotate-90" : ""}`} /> : <span className="w-[13px] shrink-0" />}
-        <span className="truncate">{label}</span>
-      </span>
-      <span className="ml-2 text-xs text-slate-400">{n}</span>
-    </Link>
-  );
-}
-
 /** Действия с отмеченными товарами (как в LiveSklad: Печать, Наценить, Изменить, В архив). */
-function BulkPanel({ tree, suppliers, archive, showCost }: { tree: { id: string; label: string }[]; suppliers: { id: string; name: string }[]; archive: boolean; showCost: boolean }) {
+function BulkPanel({ groups, suppliers, archive, showCost }: { groups: { id: string; name: string; parentId: string | null }[]; suppliers: { id: string; name: string }[]; archive: boolean; showCost: boolean }) {
   const prices = [
     ...(showCost ? [["cost", "Закупочная"]] : []),
     ["price", "Розничная"],
@@ -303,15 +249,7 @@ function BulkPanel({ tree, suppliers, archive, showCost }: { tree: { id: string;
         <div className="space-y-2">
           <div className="font-medium text-slate-700">Изменить</div>
           <div className="grid grid-cols-2 gap-2">
-            <Select name="setGroup" defaultValue="">
-              <option value="">Группа: не менять</option>
-              <option value="none">Без группы</option>
-              {tree.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.label}
-                </option>
-              ))}
-            </Select>
+            <GroupPicker groups={groups} name="setGroup" placeholder="Группа: не менять" extra={[{ id: "", label: "Группа: не менять" }, { id: "none", label: "Без группы" }]} />
             <Select name="setSupplier" defaultValue="">
               <option value="">Поставщик: не менять</option>
               <option value="none">Без поставщика</option>

@@ -4,6 +4,7 @@
 import type { Company, SalaryRule } from "@prisma/client";
 import type { TenantDb } from "@/lib/db";
 import { totals } from "./orders";
+import { salaryOverride, type SalaryGroup, type SalaryOverride } from "./groups";
 
 export type RuleInput = Pick<SalaryRule, "kind" | "base" | "percent" | "fixed" | "minBase" | "maxAmount" | "locationId" | "orderType" | "includeWorks" | "includeParts" | "subtractNegative">;
 
@@ -33,6 +34,37 @@ export function ruleBase(rule: RuleInput, items: Line[], discount: number) {
   const cost = pick.filter((i) => i.kind !== "SERVICE").reduce((s, i) => s + i.qty * i.cost, 0);
   const disc = all ? Math.round((discount * rev) / all) : 0;
   return rule.base === "REVENUE" ? rev - disc : rev - disc - cost;
+}
+
+type PLine = Line & { productId?: string | null };
+
+/**
+ * Позиции, у которых своя зарплата (в карточке товара или в его группе), считаются отдельно:
+ * процент от той же базы, что в правиле сотрудника (выручка или прибыль), плюс фикс за единицу.
+ * Остальные позиции идут в обычное правило сотрудника. Скидка документа делится пропорционально.
+ */
+export function splitByOverride<L extends PLine>(rule: RuleInput, items: L[], discount: number, ov: (productId: string | null | undefined) => SalaryOverride | null) {
+  const revAll = items.reduce((s, i) => s + i.qty * i.price, 0);
+  const rest: L[] = [];
+  let amount = 0;
+  const notes: string[] = [];
+  for (const i of items) {
+    const o = ov(i.productId);
+    if (!o) {
+      rest.push(i);
+      continue;
+    }
+    const rev = i.qty * i.price;
+    const disc = revAll ? Math.round((discount * rev) / revAll) : 0;
+    const base = rule.base === "REVENUE" ? rev - disc : rev - disc - (i.kind === "SERVICE" ? 0 : i.qty * i.cost);
+    let a = Math.round((base * o.percent) / 10000) + o.fixed * i.qty;
+    if (a < 0 && !rule.subtractNegative) a = 0;
+    amount += a;
+    const parts = [o.percent ? `${o.percent / 100}% от ${r2(base)} руб` : "", o.fixed ? `${r2(o.fixed)} руб × ${i.qty}` : ""].filter(Boolean);
+    notes.push(`${o.from}: ${parts.join(" и ")}`);
+  }
+  const revRest = rest.reduce((s, i) => s + i.qty * i.price, 0);
+  return { amount, rest, restDiscount: revAll ? Math.round((discount * revRest) / revAll) : 0, notes: [...new Set(notes)] };
 }
 
 export type SalaryRow = {
@@ -68,6 +100,15 @@ export async function salarySheet(db: TenantDb, company: Pick<Company, "id">, us
   if (!u) return null;
   const rows: SalaryRow[] = [];
   const workRules = u.salaryRules.filter((r) => r.kind === "WORK");
+  // зарплата по группе и товару важнее правил сотрудника (как в LiveSklad)
+  const sGroups: SalaryGroup[] = await db.productGroup.findMany({ select: { id: true, name: true, parentId: true, salaryPercent: true, salaryFixed: true } });
+  const sProducts = new Map(
+    (await db.product.findMany({
+      where: sGroups.some((g) => g.salaryPercent != null || g.salaryFixed != null) ? {} : { OR: [{ salaryPercent: { not: null } }, { salaryFixed: { not: null } }] },
+      select: { id: true, name: true, groupId: true, salaryPercent: true, salaryFixed: true },
+    })).map((p) => [p.id, p]),
+  );
+  const ov = (productId: string | null | undefined) => (productId ? salaryOverride(sProducts.get(productId), sGroups) : null);
   const saleRules = u.salaryRules.filter((r) => r.kind === "SALE");
 
   const loc = locationId ? { locationId } : {};
@@ -76,8 +117,10 @@ export async function salarySheet(db: TenantDb, company: Pick<Company, "id">, us
     const t = totals(o.items, 0, o);
     const rule = pickRule(workRules, "WORK", o.locationId, o.orderType);
     if (rule) {
-      const base = ruleBase(rule, o.items, t.discount);
-      const amount = accrue(rule, base);
+      const sp = splitByOverride(rule, o.items, t.discount, ov);
+      const base = ruleBase(rule, sp.rest, sp.restDiscount);
+      const restAmount = sp.rest.length ? accrue(rule, base) : 0;
+      const amount = restAmount + sp.amount;
       if (amount)
         rows.push({
           date: o.closedAt!,
@@ -88,8 +131,8 @@ export async function salarySheet(db: TenantDb, company: Pick<Company, "id">, us
           href: `/orders/${o.id}`,
           number: `A${o.number}`,
           client: o.client?.name,
-          items: o.items.filter((i) => (i.kind === "SERVICE" ? rule.includeWorks : rule.includeParts)).map((i) => ({ name: i.name, qty: i.qty })),
-          formula: formulaText(rule, base, amount),
+          items: o.items.filter((i) => ov(i.productId) || (i.kind === "SERVICE" ? rule.includeWorks : rule.includeParts)).map((i) => ({ name: i.name, qty: i.qty })),
+          formula: [restAmount ? formulaText(rule, base, restAmount) : "", ...sp.notes].filter(Boolean).join("; "),
         });
     } else if (!workRules.length && u.salaryPercent) {
       // старое правило: процент от работ
@@ -116,10 +159,12 @@ export async function salarySheet(db: TenantDb, company: Pick<Company, "id">, us
       const rule = pickRule(saleRules, "SALE", s.locationId);
       if (!rule) continue;
       if (s.isReturn && rule.keepOnReturn) continue;
-      const items = s.items.map((i) => ({ kind: "PART", qty: Math.abs(i.qty), price: i.price, cost: i.cost }));
-      let base = ruleBase({ ...rule, includeParts: true }, items, s.discount);
+      const items = s.items.map((i) => ({ kind: "PART", qty: Math.abs(i.qty), price: i.price, cost: i.cost, productId: i.productId }));
+      const sp = splitByOverride({ ...rule, subtractNegative: s.isReturn ? true : rule.subtractNegative }, items, s.discount, ov);
+      let base = ruleBase({ ...rule, includeParts: true }, sp.rest, sp.restDiscount);
       if (s.isReturn) base = -Math.abs(base);
-      const amount = s.isReturn ? -Math.abs(accrue({ ...rule, subtractNegative: true, minBase: 0 }, Math.abs(base))) : accrue(rule, base);
+      const restAmount = !sp.rest.length ? 0 : s.isReturn ? -Math.abs(accrue({ ...rule, subtractNegative: true, minBase: 0 }, Math.abs(base))) : accrue(rule, base);
+      const amount = restAmount + (s.isReturn ? -Math.abs(sp.amount) : sp.amount);
       if (amount)
         rows.push({
           date: s.createdAt,
@@ -131,7 +176,7 @@ export async function salarySheet(db: TenantDb, company: Pick<Company, "id">, us
           number: `B${s.number}`,
           client: s.client?.name,
           items: s.items.map((i) => ({ name: i.name, qty: Math.abs(i.qty) })),
-          formula: formulaText(rule, Math.abs(base), Math.abs(amount)),
+          formula: [restAmount ? formulaText(rule, Math.abs(base), Math.abs(restAmount)) : "", ...sp.notes].filter(Boolean).join("; "),
         });
     }
   }

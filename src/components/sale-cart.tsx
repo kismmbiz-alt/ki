@@ -1,5 +1,7 @@
 "use client";
 
+import { descendantsOf, GroupPicker, type PickerGroup } from "./group-picker";
+
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Minus, Percent, Plus, Search, Trash2, X } from "lucide-react";
 import { inputCls } from "./ui";
@@ -17,7 +19,7 @@ type P = {
   prices?: Record<string, number>;
   isService?: boolean;
 };
-type G = { id: string; label: string; ids?: string[] };
+type G = PickerGroup;
 type Mode = "%" | "₽";
 type Row = { productId: string; qty: number; price: string; disc: string; mode: Mode; discOpen?: boolean };
 
@@ -79,6 +81,7 @@ export function SaleCart({
   const priceFor = (p: P, key = pk) => p.prices?.[key] ?? p.price;
   const [q, setQ] = useState("");
   const [g, setG] = useState("");
+  const gIds = useMemo(() => (g && g !== "none" ? descendantsOf(groups, g) : []), [g, groups]);
   const [kind, setKind] = useState<"" | "goods" | "works">("");
   const [discount, setDiscount] = useState("");
   const [discMode, setDiscMode] = useState<Mode>("%");
@@ -96,7 +99,7 @@ export function SaleCart({
     .filter(
       (p) =>
         (!kind || (kind === "works") === !!p.isService) &&
-        (!g || (groups.find((x) => x.id === g)?.ids ?? [g]).includes(p.groupId ?? "")) &&
+        (!g || (g === "none" ? !p.groupId : gIds.includes(p.groupId ?? ""))) &&
         (!needle || p.barcode === q.trim() || p.sku?.toLowerCase() === needle || p.name.toLowerCase().includes(needle)),
     )
     .slice(0, 300);
@@ -201,14 +204,7 @@ export function SaleCart({
             </select>
           )}
           {groups.length > 0 && (
-            <select className={`${inputCls} sm:w-44`} value={g} onChange={(e) => setG(e.target.value)}>
-              <option value="">Все группы</option>
-              {groups.map((x) => (
-                <option key={x.id} value={x.id}>
-                  {x.label}
-                </option>
-              ))}
-            </select>
+            <GroupPicker groups={groups} value={g} onChange={setG} placeholder="Все группы" extra={[{ id: "", label: "Все группы" }, { id: "none", label: "Без группы" }]} className="sm:w-52" />
           )}
         </div>
         <div className="flex items-center gap-1 border-b border-slate-100 px-2.5 py-1.5 text-sm">

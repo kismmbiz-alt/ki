@@ -9,7 +9,6 @@ import { normalizePhone } from "@/lib/domain/orders";
 import { redirect } from "next/navigation";
 import { saveProductPrices } from "@/lib/domain/prices";
 import { nextBarcode } from "@/lib/domain/barcodes";
-import { canNest } from "@/lib/domain/groups";
 import { markupPrice, type PriceField } from "@/lib/domain/markup";
 
 const optKop = (fd: FormData, k: string) => (str(fd, k) ? toKop(fd.get(k)) : null);
@@ -43,6 +42,8 @@ async function productFields(fd: FormData, db: Awaited<ReturnType<typeof require
     isService: str(fd, "isService") === "1",
     groupId,
     supplierId,
+    salaryPercent: optKop(fd, "salaryPercent"),
+    salaryFixed: optKop(fd, "salaryFixed"),
   };
 }
 
@@ -105,27 +106,6 @@ export const inventoryAction = safe(async (fd) => {
   await setStock({ db: ctx.db, companyId: ctx.company.id }, { productId: id, locationId: loc.id, warehouseId: opt(fd, "warehouseId"), qty: int(fd, "qty"), userId: ctx.user.id });
   revalidatePath(`/stock/${id}`);
   return "Остаток исправлен";
-});
-
-export const saveGroupAction = safe(async (fd) => {
-  const ctx = await requirePermission("stockDocs");
-  const name = str(fd, "name");
-  const id = opt(fd, "id");
-  const parentId = opt(fd, "parentId");
-  if (parentId) await ctx.db.productGroup.findUniqueOrThrow({ where: { id: parentId } });
-  if (id && str(fd, "delete") === "1") {
-    const used = await ctx.db.product.count({ where: { groupId: id } });
-    const kids = await ctx.db.productGroup.count({ where: { parentId: id } });
-    if (used || kids) throw new Error("В группе есть товары или подгруппы");
-    await ctx.db.productGroup.delete({ where: { id } });
-  } else {
-    if (!name) throw new Error("Укажите название группы");
-    if (id && !canNest(await ctx.db.productGroup.findMany({ select: { id: true, name: true, parentId: true } }), id, parentId)) throw new Error("Нельзя вложить группу саму в себя или в свою подгруппу");
-    if (id) await ctx.db.productGroup.update({ where: { id }, data: { name, parentId } });
-    else await ctx.db.productGroup.create({ data: { companyId: ctx.company.id, name, parentId } });
-  }
-  revalidatePath("/stock");
-  return "Сохранено";
 });
 
 export const saveSupplierAction = safe(async (fd) => {
