@@ -755,6 +755,9 @@ model MarketOwnPrice {
   sortKey     Int      @default(0)
   createdAt   DateTime @default(now())
   createdById String?
+  manual      Boolean  @default(false) // добавлено или исправлено вручную после загрузки Excel
+  updatedAt   DateTime @default(now()) @updatedAt
+  updatedById String?
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 

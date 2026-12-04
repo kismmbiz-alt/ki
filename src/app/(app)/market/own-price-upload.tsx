@@ -25,7 +25,7 @@ export function OwnPriceUpload({ hasPrices }: { hasPrices: boolean }) {
     <details className="mt-2" open={!hasPrices || !!msg}>
       <summary className="cursor-pointer text-sm font-medium text-blue-700">{hasPrices ? "Обновить прайс из Excel" : "Загрузить прайс из Excel"}</summary>
       <div className="mt-2 space-y-2">
-        <a href="/market/own-prices" className={btn("secondary")}>
+        <a href="/market/own-prices/file" className={btn("secondary")}>
           <Download size={16} /> {hasPrices ? "Скачать текущий прайс" : "Скачать шаблон Excel"}
         </a>
         <p className="text-xs text-slate-500">

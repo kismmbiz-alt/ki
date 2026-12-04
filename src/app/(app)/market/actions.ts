@@ -13,7 +13,7 @@ import { parseVkUrl } from "@/lib/collectors/vk";
 import { parseTelegramUrl } from "@/lib/collectors/telegram";
 import { parseAvitoUrl } from "@/lib/collectors/avito";
 import { readTable } from "@/lib/domain/import";
-import { clearOwnPrices, parseOwnPrices, replaceOwnPrices } from "@/lib/market/own-prices";
+import { canEditOwnPrices, clearOwnPrices, deleteOwnPrice, parseConditionCell, parseOwnPrices, replaceOwnPrices, saveOwnPrice } from "@/lib/market/own-prices";
 
 const t = (ctx: Ctx) => ({ db: ctx.db, companyId: ctx.company.id });
 const actor = (ctx: Ctx) => ({ userId: ctx.user.id, isAdmin: can(ctx.user, "buybackSources") });
@@ -230,21 +230,72 @@ export const saveMarketSettingsAction = safe(async (fd) => {
 });
 
 /** «Наша оценка»: загрузка прайса из Excel. Новый файл полностью заменяет старый прайс компании. */
+async function ownEditor() {
+  const ctx = await requirePermission("buyback");
+  if (!canEditOwnPrices(ctx.user)) throw new Error("Менять «Нашу оценку» могут только управляющий и администраторы");
+  return ctx;
+}
+const refreshOwn = () => {
+  revalidatePath("/market");
+  revalidatePath("/market/own-prices");
+};
+
 export const uploadOwnPricesAction = safe(async (fd) => {
-  const ctx = await requirePermission("buybackSources");
+  const ctx = await ownEditor();
   const file = fd.get("file");
   if (!(file instanceof File) || file.size === 0) throw new Error("Выберите файл Excel");
   const { rows, errors } = parseOwnPrices(await readTable(file));
   if (!rows.length) throw new Error(errors.length ? `Ни одна строка не подошла. ${errors.slice(0, 5).join("; ")}` : "В файле нет строк с ценами");
-  await replaceOwnPrices(t(ctx), rows, ctx.user.id);
-  revalidatePath("/market");
-  const warn = errors.length ? ` Пропущено или исправлено: ${errors.length}. ${errors.slice(0, 5).join("; ")}${errors.length > 5 ? "…" : ""}` : "";
-  return `Прайс загружен: ${rows.length} строк. Старый прайс заменён.${warn}`;
+  const { kept, overwritten } = await replaceOwnPrices(t(ctx), rows, ctx.user.id);
+  refreshOwn();
+  const keptMsg = kept ? ` Ручные правки сохранены: ${kept}.` : "";
+  const overMsg = overwritten.length
+    ? ` Внимание: файл заменил ручные правки (${overwritten.length}): ${overwritten.slice(0, 5).join("; ")}${overwritten.length > 5 ? "…" : ""}.`
+    : "";
+  const warn = errors.length ? ` Пропущено или исправлено строк: ${errors.length}. ${errors.slice(0, 5).join("; ")}${errors.length > 5 ? "…" : ""}` : "";
+  return `Прайс загружен: ${rows.length} строк из файла.${keptMsg}${overMsg}${warn}`;
 });
 
 export const clearOwnPricesAction = safe(async () => {
-  const ctx = await requirePermission("buybackSources");
+  const ctx = await ownEditor();
   await clearOwnPrices(t(ctx));
-  revalidatePath("/market");
+  refreshOwn();
   return "Прайс удалён";
+});
+
+const priceOrNull = (fd: FormData, k: string) => {
+  const v = str(fd, k);
+  if (!v) return null;
+  const kop = toKop(v);
+  return kop > 0 ? kop : null;
+};
+
+/** Ручная правка одной строки «Нашей оценки» или добавление новой модели. */
+export const saveOwnPriceAction = safe(async (fd) => {
+  const ctx = await ownEditor();
+  const cond = str(fd, "condition");
+  const condition = cond === "" ? "" : parseConditionCell(cond);
+  if (condition === undefined) throw new Error("Выберите состояние");
+  const r = await saveOwnPrice(
+    t(ctx),
+    {
+      id: opt(fd, "id"),
+      model: str(fd, "model"),
+      memoryGb: Number(str(fd, "memoryGb")),
+      condition,
+      buyPrice: priceOrNull(fd, "buyPrice"),
+      marketPrice: priceOrNull(fd, "marketPrice"),
+      note: str(fd, "note"),
+    },
+    ctx.user.id,
+  );
+  refreshOwn();
+  return r.created ? "Модель добавлена в прайс" : "Цены сохранены";
+});
+
+export const deleteOwnPriceAction = safe(async (fd) => {
+  const ctx = await ownEditor();
+  await deleteOwnPrice(t(ctx), str(fd, "id"));
+  refreshOwn();
+  return "Строка удалена";
 });

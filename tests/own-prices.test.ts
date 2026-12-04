@@ -4,7 +4,7 @@ import ExcelJS from "exceljs";
 import { tenant } from "@/lib/db";
 import { createCompany } from "@/lib/domain/company";
 import { readTable } from "@/lib/domain/import";
-import { ownEstimate, ownPriceInfo, ownPriceWorkbook, parseOwnPrices, replaceOwnPrices } from "@/lib/market/own-prices";
+import { canEditOwnPrices, deleteOwnPrice, listOwnPrices, ownEstimate, ownPriceInfo, ownPriceWorkbook, parseOwnPrices, replaceOwnPrices, saveOwnPrice } from "@/lib/market/own-prices";
 
 const uniq = () => Math.random().toString(36).slice(2, 8);
 const mk = (n: string) => createCompany({ companyName: n, ownerName: "Кирилл", email: `${uniq()}@test.ru`, password: "password123" });
@@ -68,5 +68,50 @@ describe("Наша оценка из Excel", () => {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load((await ownPriceWorkbook(ta)) as unknown as ArrayBuffer);
     expect(wb.worksheets[0].getRow(2).getCell(1).value).toBe("iPhone 11");
+  });
+
+  it("ручная правка и добавление модели сохраняются при новой загрузке Excel", async () => {
+    const a = await mk("В");
+    const b = await mk("Г");
+    const ta = tenant(a.company.id);
+    const uid = a.owner.id;
+    const fileRow = (model: string, mem: number, buy: number) => ({ model, memoryGb: mem, condition: "" as const, buyPrice: buy, marketPrice: buy + 500000, note: "" });
+    await replaceOwnPrices(ta, [fileRow("iPhone 13", 128, 2600000), fileRow("iPhone 14", 128, 3500000)], uid);
+
+    // поправили цену у строки из файла
+    const [r13] = await listOwnPrices(ta, { model: "iPhone 13" });
+    await saveOwnPrice(ta, { id: r13.id, model: "iPhone 13", memoryGb: 128, condition: "", buyPrice: 2700000, marketPrice: 3400000, note: "сам" }, uid);
+    // добавили новую модель
+    expect((await saveOwnPrice(ta, { model: "iPhone 12", memoryGb: 64, condition: "GOOD", buyPrice: 1500000, marketPrice: null, note: "" }, uid)).created).toBe(true);
+    // та же модель/память/состояние ещё раз — обновление, а не дубль
+    expect((await saveOwnPrice(ta, { model: "iPhone 12", memoryGb: 64, condition: "GOOD", buyPrice: 1600000, marketPrice: null, note: "" }, uid)).created).toBe(false);
+    expect(await ownPriceInfo(ta)).toMatchObject({ count: 3, manual: 2 });
+    await expect(saveOwnPrice(ta, { model: "iPhone 12", memoryGb: 64, condition: "", buyPrice: null, marketPrice: null, note: "" }, uid)).rejects.toThrow();
+    // переименовать строку в уже существующую — ошибка
+    await expect(saveOwnPrice(ta, { id: r13.id, model: "iPhone 12", memoryGb: 64, condition: "GOOD", buyPrice: 1, marketPrice: null, note: "" }, uid)).rejects.toThrow(/уже есть/);
+
+    // новый Excel без iPhone 12, но с iPhone 13: ручная 12 остаётся, ручная 13 заменена файлом — и мы об этом говорим
+    const res = await replaceOwnPrices(ta, [fileRow("iPhone 13", 128, 2500000), fileRow("iPhone 15", 128, 5000000)], uid);
+    expect(res.kept).toBe(1);
+    expect(res.overwritten).toEqual(["iPhone 13 128 ГБ · Любое"]);
+    expect((await ownEstimate(ta, "iPhone 12", 64, "GOOD")).picked?.buyPrice).toBe(1600000);
+    expect((await ownEstimate(ta, "iPhone 13", 128, "GOOD")).picked?.buyPrice).toBe(2500000);
+    expect((await ownEstimate(ta, "iPhone 14", 128, "GOOD")).picked).toBeNull();
+    expect(await ownPriceInfo(ta)).toMatchObject({ count: 3, manual: 1 });
+
+    // чужая компания не может удалить нашу строку
+    const [r12] = await listOwnPrices(ta, { model: "iPhone 12" });
+    await deleteOwnPrice(tenant(b.company.id), r12.id);
+    expect((await listOwnPrices(ta, { model: "iPhone 12" })).length).toBe(1);
+    await deleteOwnPrice(ta, r12.id);
+    expect((await listOwnPrices(ta, { model: "iPhone 12" })).length).toBe(0);
+  });
+
+  it("менять прайс могут владелец, администратор и должность с правом ownPrices", () => {
+    expect(canEditOwnPrices({ role: "OWNER" })).toBe(true);
+    expect(canEditOwnPrices({ role: "ADMIN" })).toBe(true);
+    expect(canEditOwnPrices({ role: "MANAGER" })).toBe(false);
+    expect(canEditOwnPrices({ role: "MANAGER", perms: ["buyback", "ownPrices"] })).toBe(true);
+    expect(canEditOwnPrices({ role: "PARTNER", perms: ["buyback", "ownPrices"] })).toBe(false);
   });
 });

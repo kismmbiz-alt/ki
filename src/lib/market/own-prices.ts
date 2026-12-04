@@ -8,6 +8,7 @@ import type { Table } from "../domain/import";
 import { parseNum } from "../domain/import";
 import { CONDITION_LABEL, CONDITIONS, type Condition, detectMemory, detectModel, IPHONE_MODELS, memoryLabel } from "./device";
 import { normalize } from "../collectors/text";
+import { can } from "../perms";
 
 export type OwnRow = { model: string; memoryGb: number; condition: Condition | ""; buyPrice: number | null; marketPrice: number | null; note: string };
 
@@ -98,14 +99,30 @@ export function parseOwnPrices(table: Table): { rows: OwnRow[]; errors: string[]
   return { rows, errors };
 }
 
-/** Новая загрузка полностью заменяет прайс компании. */
+const keyOf = (r: { model: string; memoryGb: number; condition: string }) => `${r.model}|${r.memoryGb}|${r.condition}`;
+export const ownRowLabel = (r: { model: string; memoryGb: number; condition: string }) => `${r.model} ${memoryLabel(r.memoryGb)} · ${ownConditionLabel(r.condition)}`;
+
+/** Кто может менять «Нашу оценку»: право ownPrices (или старое «Настраивать источники…» — так было до ручной правки). */
+export const canEditOwnPrices = (u: Parameters<typeof can>[0]) => can(u, "ownPrices") || can(u, "buybackSources");
+
+/**
+ * Загрузка Excel заменяет прайс. Строки, добавленные или исправленные вручную, сохраняются,
+ * если такой же модели/памяти/состояния нет в файле. Если есть — побеждает файл, и мы говорим, какие ручные правки перезаписаны.
+ */
 export async function replaceOwnPrices(t: Tenant, rows: OwnRow[], userId: string) {
-  await t.db.$transaction(async (tx) => {
-    await tx.marketOwnPrice.deleteMany({});
+  return t.db.$transaction(async (tx) => {
+    const manual = await tx.marketOwnPrice.findMany({ where: { manual: true }, orderBy: { sortKey: "asc" } });
+    const inFile = new Set(rows.map(keyOf));
+    const kept = manual.filter((m) => !inFile.has(keyOf(m)));
+    const overwritten = manual.filter((m) => inFile.has(keyOf(m))).map(ownRowLabel);
+    await tx.marketOwnPrice.deleteMany({ where: { id: { notIn: kept.map((k) => k.id) } } });
     if (rows.length)
       await tx.marketOwnPrice.createMany({
-        data: rows.map((r, i) => ({ ...r, companyId: t.companyId, sortKey: i, createdById: userId })),
+        data: rows.map((r, i) => ({ ...r, companyId: t.companyId, sortKey: i, createdById: userId, updatedById: userId })),
       });
+    // ручные строки — в конец списка, чтобы в выгрузке шли после строк из файла
+    for (const [i, k] of kept.entries()) await tx.marketOwnPrice.update({ where: { id: k.id }, data: { sortKey: rows.length + i } });
+    return { kept: kept.length, overwritten };
   });
 }
 
@@ -113,10 +130,67 @@ export async function clearOwnPrices(t: Tenant) {
   await t.db.marketOwnPrice.deleteMany({});
 }
 
-/** Сколько строк в прайсе и когда его загрузили. */
+/** Весь прайс для страницы правки. */
+export async function listOwnPrices(t: Tenant, filter: { model?: string | null; memoryGb?: number | null } = {}) {
+  const rows = await t.db.marketOwnPrice.findMany({
+    where: { ...(filter.model ? { model: filter.model } : {}), ...(filter.memoryGb ? { memoryGb: filter.memoryGb } : {}) },
+  });
+  const order = (m: string) => {
+    const i = (IPHONE_MODELS as readonly string[]).indexOf(m);
+    return i < 0 ? 999 : i;
+  };
+  const cond = (c: string) => (c === "" ? -1 : CONDITIONS.indexOf(c as Condition));
+  return rows.sort((a, b) => order(a.model) - order(b.model) || a.memoryGb - b.memoryGb || cond(a.condition) - cond(b.condition));
+}
+
+export type OwnInput = { id?: string | null; model: string; memoryGb: number; condition: Condition | ""; buyPrice: number | null; marketPrice: number | null; note: string };
+
+/** Ручная правка: изменить строку или добавить новую. Если такая модель/память/состояние уже есть — обновляем её. */
+export async function saveOwnPrice(t: Tenant, input: OwnInput, userId: string) {
+  if (!(IPHONE_MODELS as readonly string[]).includes(input.model)) throw new Error("Выберите модель из списка");
+  if (![64, 128, 256, 512, 1024].includes(input.memoryGb)) throw new Error("Выберите память");
+  if (input.buyPrice === null && input.marketPrice === null) throw new Error("Укажите цену выкупа или рыночную стоимость");
+  if ((input.buyPrice ?? 0) < 0 || (input.marketPrice ?? 0) < 0) throw new Error("Цена не может быть меньше нуля");
+  const data = {
+    model: input.model,
+    memoryGb: input.memoryGb,
+    condition: input.condition,
+    buyPrice: input.buyPrice,
+    marketPrice: input.marketPrice,
+    note: input.note.trim().slice(0, 300),
+    manual: true,
+    updatedById: userId,
+  };
+  const same = await t.db.marketOwnPrice.findFirst({ where: { model: data.model, memoryGb: data.memoryGb, condition: data.condition } });
+  if (input.id) {
+    const row = await t.db.marketOwnPrice.findUnique({ where: { id: input.id } });
+    if (!row) throw new Error("Строка не найдена — возможно, прайс только что перезагрузили");
+    if (same && same.id !== row.id) throw new Error(`${ownRowLabel(data)} уже есть в прайсе — измените ту строку`);
+    await t.db.marketOwnPrice.update({ where: { id: row.id }, data });
+    return { created: false };
+  }
+  if (same) {
+    await t.db.marketOwnPrice.update({ where: { id: same.id }, data });
+    return { created: false };
+  }
+  const max = await t.db.marketOwnPrice.aggregate({ _max: { sortKey: true } });
+  await t.db.marketOwnPrice.create({ data: { ...data, companyId: t.companyId, sortKey: (max._max.sortKey ?? 0) + 1, createdById: userId } });
+  return { created: true };
+}
+
+export async function deleteOwnPrice(t: Tenant, id: string) {
+  await t.db.marketOwnPrice.deleteMany({ where: { id } });
+}
+
+/** Сколько строк в прайсе, когда загрузили Excel и сколько ручных правок. */
 export async function ownPriceInfo(t: Tenant) {
-  const [count, last] = await Promise.all([t.db.marketOwnPrice.count(), t.db.marketOwnPrice.findFirst({ orderBy: { createdAt: "desc" }, select: { createdAt: true } })]);
-  return { count, uploadedAt: last?.createdAt ?? null };
+  const [count, manual, last, lastEdit] = await Promise.all([
+    t.db.marketOwnPrice.count(),
+    t.db.marketOwnPrice.count({ where: { manual: true } }),
+    t.db.marketOwnPrice.findFirst({ where: { manual: false }, orderBy: { createdAt: "desc" }, select: { createdAt: true } }),
+    t.db.marketOwnPrice.findFirst({ where: { manual: true }, orderBy: { updatedAt: "desc" }, select: { updatedAt: true } }),
+  ]);
+  return { count, manual, uploadedAt: last?.createdAt ?? null, editedAt: lastEdit?.updatedAt ?? null };
 }
 
 export type OwnPick = { buyPrice: number | null; marketPrice: number | null; note: string; exact: boolean } | null;

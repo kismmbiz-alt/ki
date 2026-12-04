@@ -6,7 +6,7 @@ import { PriceLine } from "@/components/charts";
 import { rub } from "@/lib/money";
 import { COLORS, CONDITION_HINT, CONDITION_LABEL, CONDITIONS, IPHONE_MODELS, isCondition, MEMORY_OPTIONS, memoryLabel } from "@/lib/market/device";
 import { ESTIMATE_DAYS, estimate, MARKET_DAYS, MIN_COUNT, marketTable, priceHistory, suggestedBuyPrice } from "@/lib/market/prices";
-import { ownBuyMap, ownEstimate, ownPriceInfo, type OwnPick } from "@/lib/market/own-prices";
+import { canEditOwnPrices, ownBuyMap, ownEstimate, ownPriceInfo, type OwnPick } from "@/lib/market/own-prices";
 import { MarketTabs } from "./tabs";
 import { OwnPriceUpload } from "./own-price-upload";
 
@@ -53,7 +53,7 @@ export default async function EstimatePage({ searchParams }: { searchParams: Pro
     ownPriceInfo(t),
     ownBuyMap(t),
   ]);
-  const canUpload = can(ctx.user, "buybackSources");
+  const canUpload = canEditOwnPrices(ctx.user);
   const ownPick = own?.picked ?? null;
   const market = est?.picked.stats ?? null;
   const offer = market ? suggestedBuyPrice(market.median, margin) : 0;
@@ -235,9 +235,21 @@ export default async function EstimatePage({ searchParams }: { searchParams: Pro
               )}
               <div className="mt-4 border-t border-slate-100 pt-3">
                 <p className="text-xs text-slate-500">
-                  {ownInfo.count ? `Прайс: ${ownInfo.count} строк, загружен ${dt(ownInfo.uploadedAt)}.` : "Прайс не загружен."}
+                  {ownInfo.count ? `Прайс: ${ownInfo.count} строк${ownInfo.uploadedAt ? `, Excel загружен ${dt(ownInfo.uploadedAt)}` : ""}${ownInfo.manual ? `, ручных правок: ${ownInfo.manual}` : ""}.` : "Прайс не загружен."}
                   {!canUpload && !ownInfo.count && " Попросите администратора загрузить его."}
                 </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {canUpload && model && mem && (
+                    <Link href={`/market/own-prices?model=${encodeURIComponent(model)}&mem=${mem}&cond=${cond}`} className={btn("secondary")}>
+                      {ownPick ? "Изменить цену вручную" : "Добавить цену вручную"}
+                    </Link>
+                  )}
+                  {(ownInfo.count > 0 || canUpload) && (
+                    <Link href="/market/own-prices" className={btn("secondary")}>
+                      {canUpload ? "Весь прайс и правка" : "Весь прайс"}
+                    </Link>
+                  )}
+                </div>
                 {canUpload && <OwnPriceUpload hasPrices={ownInfo.count > 0} />}
               </div>
             </Card>
